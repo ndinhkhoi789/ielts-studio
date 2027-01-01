@@ -280,7 +280,7 @@ code{font-family:inherit;background:var(--tint);border-radius:4px;padding:1px 5p
 @media(max-width:600px){.topts{grid-template-columns:1fr}.tcard{min-height:0}}
 .vmore{border:0;position:relative;flex:none}.vmore summary{list-style:none;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1.5px solid var(--rule);border-radius:50%;font-size:20px;line-height:1}.vmore summary::-webkit-details-marker{display:none}.vmore summary:hover{background:var(--tint)}
 .vmore summary b{position:absolute;top:-5px;right:-5px;background:var(--pencil);color:var(--onpencil);border-radius:99px;padding:3px 6px;font-size:12px}
-.vmore>div{position:absolute;right:0;top:50px;z-index:10;width:min(300px,calc(100vw - 32px));display:grid;gap:10px;background:var(--paper);border:1.5px solid var(--red);border-radius:12px;padding:14px}
+.vmore [hidden]{display:none}.vmore>div{position:absolute;right:0;top:50px;z-index:10;width:min(300px,calc(100vw - 32px));display:grid;gap:10px;background:var(--paper);border:1.5px solid var(--red);border-radius:12px;padding:14px}
 .vprog{display:flex;gap:8px;align-items:center}.vprog>div:first-of-type{flex:1;display:grid;gap:4px}.vprog .small{line-height:1.3}.vprog .bar{border-radius:9px;overflow:hidden}.vtools{display:flex;gap:6px}.vprog .btn{padding-inline:12px;font-size:15px;white-space:nowrap}
 .vv #flip{gap:8px}.vv .flip{--less:248px;height:clamp(170px,calc(100vh - var(--less)),360px);height:clamp(170px,calc(100dvh - var(--less)),360px)}
 .vv .flip.quiz:not(.on){--less:186px}
@@ -288,7 +288,7 @@ code{font-family:inherit;background:var(--tint);border-radius:4px;padding:1px 5p
 .vv .grade .btn,.vshow{min-height:54px;padding-block:4px}
 @media(min-width:700px){.vv .f2:has(>div+div){grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:safe center;gap:24px}.vv .f2>div+div{justify-items:start;text-align:left}
  .vv .ask{width:min(100%,760px);grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;margin-top:4px}.vv .ask input{min-height:48px}.vv .ask #vmsg{grid-column:1/-1;grid-row:2}}
-@media(max-width:859px){.vv .flip{--less:414px}.vv .flip.quiz:not(.on){--less:316px}.vbar{flex-wrap:wrap}.vbar .seg{flex:1 0 auto}.vfb i{display:none}.vbar>select,.vfb{order:2;flex:1 1 auto;padding-inline:8px;font-size:15px}.vbar .seg button{padding-inline:8px}
+@media(max-width:859px){.vv .flip{--less:362px}.vv .flip.quiz:not(.on){--less:264px}.vbar{flex-wrap:wrap}.vbar .seg{flex:1 0 auto}.vfb i{display:none}.vbar>select,.vfb{order:2;flex:1 1 auto;padding-inline:8px;font-size:15px}.vbar .seg button{padding-inline:8px}
  .vprog{flex-wrap:wrap}.vtools{order:3;flex:1 1 100%}.vtools .btn{flex:1 1 auto;padding-inline:4px;font-size:14px}}
 @media(max-width:480px){.vv .grade{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .seg[hidden]{display:none}
@@ -298,6 +298,16 @@ code{font-family:inherit;background:var(--tint);border-radius:4px;padding:1px 5p
 .ask .row{justify-content:center}#vmsg{min-height:1.6em}.hint{letter-spacing:.12em;font-size:17px;overflow-wrap:anywhere}
 .gapq{font-size:clamp(18px,2.8vw,23px);line-height:1.6;font-weight:600;max-width:46ch;margin-inline:auto}.gapq b{color:var(--redtext)}
 .verdict{color:var(--bad);font-weight:600}
+
+/* Chọn bài học từ vựng */
+.vname{flex:1;font-size:18px;letter-spacing:0;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vbar>.vmore{margin-left:auto}.vbar>.vfb+.vmore{margin-left:0}
+.vstart{display:grid;gap:30px;padding:10px 0 24px}.vstart h2+p{margin-top:4px}.vstart #gq{margin:12px 0 4px}
+.sugs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin-top:12px}
+.sug{display:grid;gap:4px;align-content:start;text-align:left;padding:16px 18px;border:1.5px solid var(--rule);border-radius:16px;background:var(--paper);cursor:pointer}.sug:hover{border-color:var(--redtext);background:var(--tint)}
+.sug small{font-size:14px;font-weight:600;color:var(--redtext)}.sug b{font-size:18px;line-height:1.35;overflow-wrap:anywhere}.sug span{font-size:15px;color:var(--soft)}
+.sug:first-child{background:var(--red);border-color:var(--red);color:#fff}.sug:first-child:hover{filter:brightness(1.12)}.sug:first-child small,.sug:first-child span{color:inherit}
+.gl{list-style:none;margin:0 0 12px;padding:0}.gl li{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--rule)}
+.gname{flex:1;display:grid;gap:2px;text-align:left;border:0;background:none;padding:10px 6px;min-height:56px;cursor:pointer;line-height:1.35;overflow-wrap:anywhere}.gname b{font-weight:600}.gname:hover{background:var(--tint)}
 
 /* Dashboard từ vựng */
 .dash{display:grid;gap:32px;padding:8px 0 24px}.dash h2+p{margin-top:4px}
