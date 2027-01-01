@@ -612,11 +612,83 @@
   }
   const uniq = a => Array.from(new Set(a)).filter(Boolean);
   const ST = [['new', 'Chưa học'], ['srs', 'Đang ôn'], ['tick', 'Đã nhớ (tick trong Sheet)'], ['all', 'Tất cả']];
+  /* ---------- Test nhóm bài: mỗi từ một câu, làm hết mới xem đáp án ---------- */
+  let T = null; // { name, group, qs: [{ w, kind, opts, need, before, after, vi, text, pick, res }], i, msg, end, was }
+  const KIND = { mean: 'Chọn nghĩa', type: 'Gõ từ', gap: 'Điền câu' };
+  const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const once = a => { const seen = new Set(); return a.filter(w => w && !seen.has(w.id) && seen.add(w.id)); };
+  const ofGroup = g => once(W.rows.filter(w => w.group === g));
+  const score = g => st.done['VT:' + g]; // điểm lần gần nhất: { ok, of, best }
+  const tPct = (a, b) => b ? Math.round(a / b * 100) : 0;
+  function testStart(words, name, group) {
+    const senses = w => w.vi.toLowerCase().split(/[,;/]/).map(x => x.trim()).filter(Boolean);
+    const far = (a, b) => { const A = senses(a); return a.id !== b.id && !senses(b).some(x => A.includes(x)) && !a.syn.toLowerCase().includes(b.en.toLowerCase()) && !b.syn.toLowerCase().includes(a.en.toLowerCase()); };
+    const pool = group ? ofGroup(group) : words;
+    const qs = mix(words.slice()).map((w, n) => {
+      const g = n % 3 === 2 ? WD.gap(w) : null, q = { w, kind: n % 3 === 0 ? 'mean' : g ? 'gap' : 'type', text: '', pick: '', res: '' };
+      if (g) Object.assign(q, { need: g.word, before: g.before, after: g.after, vi: g.vi });
+      if (q.kind === 'mean') {
+        const o = [w]; // ba nghĩa gây nhiễu, ưu tiên từ cùng nhóm
+        for (const x of mix(pool.slice()).concat(mix(W.rows.slice()))) { if (o.length === 4) break; if (o.every(y => far(x, y))) o.push(x); }
+        q.opts = mix(o);
+      }
+      return q;
+    });
+    T = { name, group: group || '', qs, i: 0, msg: '', end: false }; V.stop(); vocab(); scrollTo(0, 0);
+  }
+  function testGo(d) {
+    T.i += d; T.msg = '';
+    if (T.i >= T.qs.length) testEnd(); else testView();
+    scrollTo(0, 0);
+  }
+  function testEnd() {
+    T.qs.forEach(q => { q.res = q.kind === 'mean' ? (!q.pick ? 'empty' : q.pick === q.w.id ? 'right' : 'no') : WD.check(q.text, q.w, q.need); });
+    T.end = true; const ok = T.qs.filter(q => q.res === 'right').length, of = T.qs.length;
+    if (T.group) { T.was = score(T.group); S.put('done', 'VT:' + T.group, { v: 0, ok, of, best: Math.max(tPct(ok, of), (T.was && T.was.best) || 0) }); }
+    T.qs.forEach(q => { if (q.res !== 'right') S.enroll(q.w.id, {}, true); }); // từ sai: ôn lại ngay
+    S.tick(of); drawNav(); testView();
+  }
+  function testView() {
+    if (T.end) { testResult(); return; }
+    const q = T.qs[T.i], w = q.w, last = T.i === T.qs.length - 1;
+    const form = `<form class="tform" data-test><input type="text" id="tans" lang="en" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="${q.kind === 'gap' ? 'Từ còn thiếu trong câu' : 'Gõ từ tiếng Anh'}" placeholder="${q.kind === 'gap' ? 'Điền từ còn thiếu' : 'Gõ từ tiếng Anh'}" value="${esc(q.text)}"><button class="btn main">${last ? 'Nộp bài' : 'Câu tiếp'}</button></form><p class="small" id="tmsg" role="status">${esc(T.msg)}</p>`;
+    main.innerHTML = `<div class="view wide wrap vv"><h1 class="sr">Test ${esc(T.name)}</h1>
+      <div class="vprog"><button class="btn quiet" type="button" data-a="t-back" aria-label="Câu trước"${T.i ? '' : ' disabled'}>←</button><div><span class="small soft">Test ${esc(T.name)}: câu ${T.i + 1} / ${T.qs.length}</span><div class="bar"><i style="width:${tPct(T.i, T.qs.length)}%"></i></div></div><button class="btn quiet" type="button" data-a="t-quit">Thoát</button></div>
+      <div class="tcard" tabindex="-1"><p class="small soft">${KIND[q.kind]}</p>${q.kind === 'mean' ? `<p class="w" lang="en">${esc(w.en)}</p>${w.ipa ? `<p class="soft">${esc(w.ipa)}</p>` : ''}<div class="topts">${q.opts.map((o, n) => `<button type="button" data-a="t-pick" data-v="${esc(o.id)}" aria-pressed="${q.pick === o.id}"><b>${n + 1}</b><span>${esc(o.vi)}</span></button>`).join('')}</div>`
+        : q.kind === 'gap' ? `<p class="gapq" lang="en">${esc(q.before)}<b aria-label="chỗ trống">______</b>${esc(q.after)}</p>${q.vi ? `<p class="soft">${esc(q.vi)}</p>` : ''}<p><b>Nghĩa của từ:</b> ${esc(w.vi)}</p>${form}`
+          : `<p class="w vn">${esc(w.vi)}</p><p class="soft">Bắt đầu bằng chữ <b lang="en">${esc((WD.target(w.en).match(/[A-Za-z0-9]/) || [''])[0])}</b></p>${form}`}
+        <button class="btn quiet" type="button" data-a="t-skip">Không nhớ</button></div></div>`;
+    const f = $('#tans'); if (f) f.oninput = () => { q.text = f.value; }; (f || $('.tcard')).focus({ preventScroll: true });
+  }
+  function testResult() {
+    const ok = T.qs.filter(q => q.res === 'right').length, of = T.qs.length, bad = of - ok, was = T.was;
+    const tell = q => {
+      if (q.res === 'right') return '';
+      if (q.res === 'empty') return 'Bạn không nhớ từ này.';
+      if (q.kind === 'mean') { const o = q.opts.find(x => x.id === q.pick); return `Bạn chọn “${esc(o.vi)}”. Đó là nghĩa của <b lang="en">${esc(o.en)}</b>.`; }
+      const o = W.byId.get(W.idOf(q.text)), you = `Bạn gõ <span class="no" lang="en">${esc(q.text)}</span>. `;
+      return you + ({ near: 'Gần đúng, nhưng sai chính tả.', form: 'Đúng từ, nhưng câu này cần dạng khác.', syn: 'Đó là từ đồng nghĩa, không phải từ của nhóm này.' }[q.res] || (o ? `Từ đó nghĩa là “${esc(o.vi)}”.` : ''));
+    };
+    const item = q => `<li><p><span class="${q.res === 'right' ? 'yes' : 'verdict'}">${q.res === 'right' ? 'Đúng' : 'Sai'}</span> <span class="small soft">${KIND[q.kind]}</span></p>
+      <p><b lang="en" class="tw">${esc(q.w.en)}</b> <span class="soft">${esc(q.w.ipa)}</span> <button class="btn quiet" type="button" data-a="say" data-say="${esc(q.w.en)}" aria-label="Nghe từ ${esc(q.w.en)}">Nghe</button></p><p>${esc(q.w.vi)}</p>
+      ${q.need && q.res !== 'right' ? `<p>Đáp án trong câu: <span class="yes" lang="en">${esc(q.need)}</span></p>` : ''}${tell(q) ? `<p>${tell(q)}</p>` : ''}${q.w.ex ? `<p lang="en">${esc(q.w.ex)}</p>${q.w.exVi ? `<p class="soft">${esc(q.w.exVi)}</p>` : ''}` : ''}</li>`;
+    const part = (name, a) => a.length ? `<section class="qa"><h2>${name} (${a.length})</h2><ol class="tlist">${a.map(item).join('')}</ol></section>` : '';
+    main.innerHTML = `<div class="view wide wrap stack"><h1 tabindex="-1">Nhớ ${ok} / ${of} từ</h1>
+      <p><span class="score">${tPct(ok, of)}%</span> <span class="soft">${esc(T.name)}</span></p>
+      <p>${Object.keys(KIND).map(k => { const a = T.qs.filter(q => q.kind === k); return a.length ? `${KIND[k]}: <b>${a.filter(q => q.res === 'right').length}/${a.length}</b>` : ''; }).filter(Boolean).join(' · ')}</p>
+      ${was && was.of ? `<p class="soft">Lần trước ${tPct(was.ok, was.of)}%, cao nhất ${was.best}%.</p>` : ''}
+      <p class="soft">${bad ? `${bad} từ sai đã vào phần Ôn tập. ` : 'Bạn nhớ hết các từ trong bài này. '}Câu chọn nghĩa có thể đoán trúng, nên điểm gõ từ và điền câu cho biết chính xác hơn.</p>
+      <div class="row">${bad ? '<button class="btn main" type="button" data-a="t-learn">Học lại từ sai</button><button class="btn quiet" type="button" data-a="t-wrong">Test lại từ sai</button>' : ''}<button class="btn ${bad ? 'quiet' : 'main'}" type="button" data-a="t-close">Về trang Từ vựng</button></div>
+      ${part('Từ sai', T.qs.filter(q => q.res !== 'right'))}${part('Từ đúng', T.qs.filter(q => q.res === 'right'))}</div>`;
+    $('h1').focus({ preventScroll: true });
+  }
   function vocab() {
     if (!K) vDeck();
+    if (T) { testView(); return; }
     const list = VW.tab === 'list', more = $('.vmore'), wasOpen = more && more.open;
     const topics = uniq(W.rows.map(w => w.topic)).sort((a, b) => a.localeCompare(b)), groups = uniq(W.rows.filter(w => !VW.topic || w.topic === VW.topic).map(w => w.group)).reverse();
     const opt = (k, opts) => opts.map(([v, t]) => `<option value="${esc(v)}"${String(VW[k]) === v ? ' selected' : ''}>${esc(t)}</option>`).join('');
+    const gs = VW.group && ofGroup(VW.group), sc = gs && score(VW.group), fresh = gs ? gs.filter(w => vState(w) === 'new').length : 0;
     const sel = (k, name, opts) => `<label class="f">${name}<select data-vw="${k}">${opt(k, opts)}</select></label>`;
     const pick = (k, name, opts, hide) => `<select data-vm="${k}" aria-label="${name}"${hide ? ' hidden' : ''}>${opt(k, opts)}</select>`;
     const now = [ST.find(x => x[0] === VW.st)[1].replace(/ \(.*/, ''), VW.group || VW.topic].filter(Boolean).join(', ');
@@ -628,7 +700,7 @@
           <p class="small" id="vinfo" role="status"></p>
           <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>
           <p class="small soft vkeys"><b>Phím tắt</b><br>Phím cách: lật thẻ<br>1, 2, 3, 4: Quên, Khó, Nhớ, Dễ<br>← →: thẻ trước, bỏ qua</p></div></details></div>
-      <div class="vset" id="vfilt"${VW.filt ? '' : ' hidden'}>${sel('topic', 'Chủ đề', [['', 'Tất cả chủ đề']].concat(topics.map(t => [t, t])))}${sel('group', 'Nhóm bài', [['', 'Tất cả nhóm']].concat(groups.map(t => [t, t])))}${sel('st', 'Lấy từ nào', ST)}${sel('order', 'Thứ tự', [['new', 'Mới thêm trước'], ['old', 'Theo Sheet'], ['mix', 'Trộn']])}${list ? '' : sel('size', 'Mỗi bộ', [['10', '10 từ'], ['20', '20 từ'], ['50', '50 từ']])}</div>
+      <div class="vset" id="vfilt"${VW.filt ? '' : ' hidden'}>${sel('topic', 'Chủ đề', [['', 'Tất cả chủ đề']].concat(topics.map(t => [t, t])))}${sel('group', 'Nhóm bài', [['', 'Tất cả nhóm']].concat(groups.map(t => [t, t + (score(t) ? ` (test ${tPct(score(t).ok, score(t).of)}%)` : '')])))}${sel('st', 'Lấy từ nào', ST)}${sel('order', 'Thứ tự', [['new', 'Mới thêm trước'], ['old', 'Theo Sheet'], ['mix', 'Trộn']])}${list ? '' : sel('size', 'Mỗi bộ', [['10', '10 từ'], ['20', '20 từ'], ['50', '50 từ']])}${gs ? `<div class="row end vtest"><span>Nhóm này có ${gs.length} từ, ${fresh ? `còn ${fresh} từ chưa học` : 'đã học hết'}.${sc ? ` Test gần nhất: <b>${tPct(sc.ok, sc.of)}%</b>.` : ''}</span><button class="btn ${fresh ? 'quiet' : 'main'}" type="button" data-a="t-group">Test nhóm này</button></div>` : ''}</div>
       ${list ? `<input type="search" id="vq" placeholder="Tìm từ hoặc nghĩa" aria-label="Tìm từ hoặc nghĩa" value="${esc(VW.q)}"><div id="vlist"></div>` : '<div id="flip"></div>'}</div>`;
     vInfo(); vCard(); vList();
   }
@@ -642,7 +714,7 @@
   function vCard() {
     const box = $('#flip'); if (!box) return;
     if (!K.q.length) { box.innerHTML = '<p class="cue">Không có từ nào khớp với lựa chọn này. Hãy đổi chủ đề, nhóm hoặc trạng thái.</p>'; return; }
-    if (K.i >= K.q.length) { const names = ['Quên', 'Khó', 'Nhớ', 'Dễ']; box.innerHTML = `<div class="cue stack"><p class="quest">Xong bộ này rồi. Bạn đã chấm ${K.n} lượt.</p>${K.n ? `<p>${names.map((t, g) => `${t}: <b>${K.g[g]}</b>`).join(' · ')}</p>` : ''}<p class="soft">${K.left ? `Còn ${K.left.toLocaleString('vi-VN')} từ theo bộ lọc này.` : 'Bạn đã đi hết các từ theo bộ lọc này.'}</p><button class="btn main" type="button" data-a="v-again">${K.left ? 'Học bộ tiếp theo' : 'Học lại từ đầu'}</button></div>`; return; }
+    if (K.i >= K.q.length) { const names = ['Quên', 'Khó', 'Nhớ', 'Dễ']; box.innerHTML = `<div class="cue stack"><p class="quest">Xong bộ này rồi. Bạn đã chấm ${K.n} lượt.</p>${K.n ? `<p>${names.map((t, g) => `${t}: <b>${K.g[g]}</b>`).join(' · ')}</p>` : ''}<p class="soft">${K.left ? `Còn ${K.left.toLocaleString('vi-VN')} từ theo bộ lọc này.` : 'Bạn đã đi hết các từ theo bộ lọc này.'}</p><div class="row">${!K.left && VW.group ? `<button class="btn main" type="button" data-a="t-group">Test cả nhóm (${ofGroup(VW.group).length} từ)</button>` : ''}<button class="btn ${!K.left && VW.group ? 'quiet' : 'main'}" type="button" data-a="v-again">${K.left ? 'Học bộ tiếp theo' : 'Học lại từ đầu'}</button>${K.left || !VW.group ? `<button class="btn quiet" type="button" data-a="t-set">Test ${once(K.q).length} từ vừa học</button>` : ''}</div></div>`; return; }
     const w = K.q[K.i], ask = VW.mode === 'flip' ? null : askOf(w), en = !ask && VW.dir === 'en', s = st.srs[w.id];
     const word = `<p class="w" lang="en">${esc(w.en)}</p>${w.ipa ? `<p class="soft">${esc(w.ipa)}</p>` : ''}`, mean = `<p class="w vn">${esc(w.vi)}</p>`;
     const tool = (a, t, x) => `<button class="btn quiet" type="button" data-a="${a}"${x || ''}>${t}</button>`;
@@ -664,7 +736,7 @@
   W.onChange((s, added) => {
     if (s !== 'ok') { vInfo(); return; }
     vRenew();
-    if (route.tab === 'vocab') { const q = document.activeElement && document.activeElement.id; vocab(); const e = q === 'vq' || q === 'vans' ? $('#' + q) : null; if (e) { e.focus({ preventScroll: true }); e.setSelectionRange(e.value.length, e.value.length); } }
+    if (route.tab === 'vocab' && !T) { const q = document.activeElement && document.activeElement.id; vocab(); const e = q === 'vq' || q === 'vans' ? $('#' + q) : null; if (e) { e.focus({ preventScroll: true }); e.setSelectionRange(e.value.length, e.value.length); } }
     if (added) toast(`Đã thêm ${added} từ mới từ Sheet.`); drawNav();
   });
 
@@ -792,6 +864,15 @@
     'v-tick': b => { const w = K.q[K.i]; W.tick(w, !w.tick); b.setAttribute('aria-pressed', !!w.tick); b.textContent = w.tick ? 'Đã nhớ ✓' : 'Tick đã nhớ'; },
     'v-again': () => { vDeck(true); vCard(); const f = $('#vans') || $('.f1'); if (f) f.focus({ preventScroll: true }); },
     'v-pick': b => { const id = b.dataset.v; let i = K.q.findIndex(w => w.id === id); if (i < 0) { K.q.splice(K.i, 0, W.byId.get(id)); i = K.i; } K.i = i; clearAsk(K); K.open = VW.mode === 'flip'; VW.tab = 'learn'; vocab(); scrollTo(0, 0); const f = $('#vans') || $('[data-a=v-rate][data-v="2"]'); if (f) f.focus({ preventScroll: true }); },
+    't-group': () => testStart(ofGroup(VW.group), 'nhóm ' + VW.group, VW.group),
+    't-set': () => testStart(once(K.q), 'bộ vừa học'),
+    't-wrong': () => testStart(T.qs.filter(q => q.res !== 'right').map(q => q.w), 'từ sai'),
+    't-learn': () => { const q = T.qs.filter(x => x.res !== 'right').map(x => x.w); T = null; VW.tab = 'learn'; VW.filt = false; K = { q, i: 0, open: false, n: 0, g: [0, 0, 0, 0], left: 0 }; vocab(); scrollTo(0, 0); },
+    't-close': () => { T = null; vDeck(); vocab(); scrollTo(0, 0); },
+    't-quit': b => { if (T.qs.some(q => q.text || q.pick) && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Bấm lần nữa để bỏ bài'; return; } T = null; vocab(); scrollTo(0, 0); },
+    't-back': () => testGo(-1),
+    't-skip': () => { const q = T.qs[T.i]; q.text = ''; q.pick = ''; testGo(1); },
+    't-pick': b => { T.qs[T.i].pick = b.dataset.v; testGo(1); },
     'v-sync': () => W.refresh(true),
     export: () => saveFile('ielts-studio-' + S.dayKey() + '.json', new Blob([S.exportData()], { type: 'application/json' }))
   };
@@ -813,7 +894,7 @@
     'p-go': b => {
       const s = DY.step(+b.dataset.v), k = s.k;
       if (k === 'card') { R = { q: dueCards().slice(0, DY.left(s)), n: 0, res: null, open: false }; location.hash = '#review'; }
-      else if (k === 'word' || k === 'word2') { VW.st = 'new'; VW.q = ''; VW.tab = 'learn'; if (!vMatch().length) { VW.topic = ''; VW.group = ''; } vSave(); K = null; location.hash = '#vocab'; }
+      else if (k === 'word' || k === 'word2') { T = null; VW.st = 'new'; VW.q = ''; VW.tab = 'learn'; if (!vMatch().length) { VW.topic = ''; VW.group = ''; } vSave(); K = null; location.hash = '#vocab'; }
       else if (k === 'drill') location.hash = '#drill-' + s.id;
       else if (k === 'rec') { S.setOpt('path', s.i > 0 ? 'help' : 'self'); location.hash = '#speaking-1-' + s.id; }
       else { const m = { outline: 'o', fill: 'b', write: '1' }[k]; S.setOpt('path', 'help'); if (m !== 'o') S.setOpt('step', m); P = {}; openEssay(essays.get(s.id)); P.mode = m; location.hash = '#essay-' + s.id; }
@@ -825,6 +906,11 @@
 
   document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b); });
   document.addEventListener('submit', e => {
+    if (e.target.matches('[data-test]')) {
+      e.preventDefault(); const q = T.qs[T.i], r = WD.check(q.text, q.w, q.need), say = m => { T.msg = m; $('#tmsg').textContent = m; $('#tans').focus(); };
+      if (r === 'empty') say('Hãy gõ từ, hoặc bấm Không nhớ.'); else if (r === 'syn') say('Đúng nghĩa rồi, nhưng câu này cần một từ khác.'); else testGo(1);
+      return;
+    }
     if (e.target.matches('[data-ask]')) { e.preventDefault(); const { w, x, draw } = askNow(); if (checkAsk(askOf(w), x)) { if (x === R) R.open = true; draw(); } return; }
     e.preventDefault(); if (e.target.id !== 'addCard') return;
     const front = $('#cf').value.trim(), back = $('#cb').value.trim(); if (!front || !back) return;
@@ -855,7 +941,8 @@
       if (a) { e.preventDefault(); A[a](); }
       if (e.target.closest('.gap')) { e.preventDefault(); const all = $$('.gap input'), n = all.slice(all.indexOf(e.target) + 1).find(i => !i.value); if (n) n.focus(); else A.gcheck(); }
     }
-    if (route.tab === 'vocab' && VW.tab === 'learn' && K && K.i < K.q.length && !dlg.open && !e.target.closest('input,select')) {
+    if (route.tab === 'vocab' && T && !T.end && !dlg.open && !e.target.closest('input') && /^[1-4]$/.test(e.key)) { const b = $$('[data-a=t-pick]')[e.key - 1]; if (b) b.click(); return; }
+    if (route.tab === 'vocab' && !T && VW.tab === 'learn' && K && K.i < K.q.length && !dlg.open && !e.target.closest('input,select')) {
       if (K.open && /^[1-4]$/.test(e.key)) $$('[data-a=v-rate]')[e.key - 1].click();
       else if (e.key === 'ArrowRight') vMove(1); else if (e.key === 'ArrowLeft' && K.i) vMove(-1);
       else if (e.key === ' ' && !e.target.closest('button,a')) { e.preventDefault(); A['v-flip'](); }
