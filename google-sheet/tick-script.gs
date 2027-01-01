@@ -1,10 +1,14 @@
 /**
- * IELTS Studio: writes the "Remembered?" ticks sent by the website.
- * It can open this spreadsheet only, and it changes that one column only.
+ * IELTS Studio: writes the "Remembered?" ticks sent by the website, and keeps one shared copy
+ * of the study progress so that every device shows the same.
+ * It can open this spreadsheet only, and it changes that one column only. The progress is kept in
+ * this script's own storage (Script properties), not in the sheet.
  * @OnlyCurrentDoc
  */
 const TAB = 'Vocabulary';
 const MAX_TICKS = 500;
+const CHUNK = 8000;        // one property holds 9 KB at most
+const MAX_PACKED = 220000; // two copies must fit in the 500 KB a script may store
 
 /** Run this once. The key appears in the Execution log. Running it again makes a new key and stops the old one. */
 function createKey() {
@@ -28,6 +32,7 @@ function doPost(e) {
 function handle_(body) {
   const key = PropertiesService.getScriptProperties().getProperty('KEY');
   if (!key || !body || body.key !== key) return { ok: false, error: 'key' };
+  if (body.sync) return sync_(body);
   const ticks = body.ticks;
   if (!Array.isArray(ticks) || ticks.length > MAX_TICKS) return { ok: false, error: 'request' };
 
@@ -54,6 +59,36 @@ function handle_(body) {
     });
     SpreadsheetApp.flush();
     return { ok: true, done: done };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** get: returns the shared copy, or null if the caller already has it. put: replaces it, but only if nobody else did since. */
+function sync_(body) {
+  const store = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const now = JSON.parse(store.getProperty('PROGRESS') || '{"rev":0,"n":0}');
+    if (body.sync === 'get') {
+      if (body.have === now.rev) return { ok: true, rev: now.rev, data: null };
+      let packed = '';
+      for (let i = 0; i < now.n; i++) packed += store.getProperty('P' + now.rev + '_' + i);
+      return { ok: true, rev: now.rev, data: packed ? Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(packed), 'application/x-gzip')).getDataAsString() : '' };
+    }
+    if (body.sync !== 'put' || typeof body.data !== 'string') return { ok: false, error: 'request' };
+    if (body.rev !== now.rev) return { ok: false, error: 'rev' };
+    JSON.parse(body.data); // never store something the website cannot read back
+    const packed = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(body.data)).getBytes());
+    if (packed.length > MAX_PACKED) return { ok: false, error: 'full' };
+    const rev = now.rev + 1, parts = {};
+    let n = 0;
+    for (let i = 0; i < packed.length; i += CHUNK) parts['P' + rev + '_' + n++] = packed.slice(i, i + CHUNK);
+    store.setProperties(parts);
+    store.setProperty('PROGRESS', JSON.stringify({ rev: rev, n: n })); // the new copy counts only from here
+    store.getKeys().forEach(function (k) { if (/^P\d+_\d+$/.test(k) && k.indexOf('P' + rev + '_') !== 0) store.deleteProperty(k); });
+    return { ok: true, rev: rev };
   } finally {
     lock.releaseLock();
   }

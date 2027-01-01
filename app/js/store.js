@@ -31,9 +31,10 @@
   addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
+  const puts = []; // ai cần biết khi có bản ghi mới
   function put(bucket, id, rec) {
     st[bucket][id] = Object.assign({}, rec, { t: Date.now() });
-    save(); cloud.dirty(bucket, id);
+    save(); cloud.dirty(bucket, id); puts.forEach(f => f());
   }
   function setOpt(k, v) { st.set[k] = v; save(); }
 
@@ -93,6 +94,10 @@
     });
     return changed;
   }
+  /* Cho phần đồng bộ: bản đầy đủ, gộp bản nhận về, và máy này có gì mới hơn bản đó không */
+  const snapshot = () => { const o = {}; BUCKETS.forEach(b => { o[b] = st[b]; }); return JSON.stringify(o); };
+  function absorb(all) { let ch = false; BUCKETS.forEach(b => { if (mergeBucket(b, all[b])) ch = true; }); if (ch) flush(); return ch; }
+  const ahead = all => BUCKETS.some(b => Object.keys(st[b]).some(k => { const x = (all[b] || {})[k], a = st[b][k]; return !x || (b === 'log' ? (a.n || 0) > (x.n || 0) : (a.t || 0) > (x.t || 0)); }));
   function exportData() {
     const o = { app: 'IELTS_Studio', version: 1, exportedAt: new Date().toISOString(), data: {} };
     BUCKETS.forEach(b => { o.data[b] = st[b]; });
@@ -115,11 +120,12 @@
       });
       Object.keys(inc).forEach(b => mergeBucket(b, inc[b]));
       flush(); cloud.dirtyAll();
+      puts.forEach(f => f());
       return 'old:' + Object.keys(inc.sent).length + ':' + Object.keys(inc.srs).length;
     }
     if (o.app !== 'IELTS_Studio') throw new Error('bad');
     BUCKETS.forEach(b => mergeBucket(b, d[b]));
-    flush(); cloud.dirtyAll();
+    flush(); cloud.dirtyAll(); puts.forEach(f => f());
     return 'new';
   }
 
@@ -217,7 +223,7 @@
   load();
   window.Store = {
     st, put, setOpt, flush, tick, streak, dayKey, midnight, plan, rate, enroll, unenroll, inSrs, cards, due,
-    exportData, importData, cloud, diff, prefixLen, toks, words, DAY,
+    exportData, importData, snapshot, absorb, ahead, onPut: f => puts.push(f), cloud, diff, prefixLen, toks, words, DAY,
     get persistent() { return persistent; }
   };
 })();

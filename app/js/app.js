@@ -1,7 +1,7 @@
 /* Các màn hình và điều hướng. */
 (function () {
   'use strict';
-  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, st = S.st;
+  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, SY = window.Sync, st = S.st;
   const $ = (q, r) => (r || document).querySelector(q), $$ = (q, r) => Array.from((r || document).querySelectorAll(q));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -704,7 +704,7 @@
     const menu = `<details class="vmore"${wasOpen ? ' open' : ''}><summary aria-label="Tùy chọn: cách học, cập nhật từ Sheet, phím tắt"><span aria-hidden="true">⋯</span><b id="vwait" hidden></b></summary><div>
           ${VW.tab === 'learn' ? pick('mode', 'Cách học', [['flip', 'Lật thẻ'], ['type', 'Gõ từ'], ['gap', 'Điền câu']]) + pick('dir', 'Mặt trước của thẻ', [['en', 'Anh → Việt'], ['vi', 'Việt → Anh']], VW.mode !== 'flip') : ''}
           <p class="small" id="vinfo" role="status"></p>
-          <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>${W.canBridge() ? `<button class="btn quiet" type="button" data-a="v-link">${W.bridged ? 'Kết nối ghi Sheet: đang bật' : 'Nối để ghi vào Sheet'}</button>` : ''}
+          <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>${W.canBridge() ? `<button class="btn quiet" type="button" data-a="v-link">${W.bridged ? 'Đồng bộ các máy' : 'Nối để đồng bộ'}</button>` : ''}
           ${play ? '<p class="small soft vkeys"><b>Phím tắt</b><br>Phím cách: lật thẻ<br>1, 2, 3, 4: Quên, Khó, Nhớ, Dễ<br>← →: thẻ trước, bỏ qua</p>' : ''}</div></details>`;
     main.innerHTML = play ? `<div class="view wide wrap vv"><div class="vbar"><button class="btn quiet" type="button" data-a="v-exit">← Thoát</button><h1 class="vname">${esc(L.v || (K.pick ? 'Từ đã chọn' : 'Từ mới'))}</h1>${menu}</div><div id="flip"></div></div>`
       : `<div class="view wide wrap vv"><h1 class="sr">Từ vựng</h1>
@@ -760,7 +760,7 @@
   function vInfo() {
     const e = $('#vinfo'); if (!e) return;
     const when = new Date(W.at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    e.textContent = `${W.rows.length.toLocaleString('vi-VN')} từ, lấy từ Sheet lúc ${when}. ` + ({ loading: 'Đang lấy bản mới…', connect: 'Muốn tự cập nhật, hãy bật kết nối Google Sheets trong claude.ai rồi mở lại trang.', denied: 'Bạn chưa cho phép trang đọc Google Sheets, nên đang dùng bản đã lưu.', error: 'Chưa lấy được bản mới, đang dùng bản đã lưu.' }[W.state] || '') + ({ saving: ' Đang tick vào Sheet…', ok: ` Đã ghi vào Sheet: ${W.word}.`, gone: ` Không thấy từ "${W.word}" trong Sheet nên chưa tick.`, connect: ` ${W.waiting} từ chờ ghi vào Sheet, vì trang chưa nối Google Sheets.`, denied: ` ${W.waiting} từ chờ ghi vào Sheet, vì trang chưa được phép sửa Sheet.`, error: ` ${W.waiting} từ chưa ghi được vào Sheet, trang sẽ thử lại.` }[W.ticking] || '');
+    e.textContent = `${W.rows.length.toLocaleString('vi-VN')} từ, lấy từ Sheet lúc ${when}. ` + ({ loading: 'Đang lấy bản mới…', connect: 'Muốn tự cập nhật, hãy bật kết nối Google Sheets trong claude.ai rồi mở lại trang.', denied: 'Bạn chưa cho phép trang đọc Google Sheets, nên đang dùng bản đã lưu.', error: 'Chưa lấy được bản mới, đang dùng bản đã lưu.' }[W.state] || '') + ({ saving: ' Đang tick vào Sheet…', ok: ` Đã ghi vào Sheet: ${W.word}.`, gone: ` Không thấy từ "${W.word}" trong Sheet nên chưa tick.`, connect: ` ${W.waiting} từ chờ ghi vào Sheet, vì máy này chưa nối. Bấm Nối để đồng bộ.`, denied: ` ${W.waiting} từ chờ ghi vào Sheet, vì trang chưa được phép sửa Sheet.`, error: ` ${W.waiting} từ chưa ghi được vào Sheet, trang sẽ thử lại.` }[W.ticking] || '');
     const b = $('[data-a=v-sync]'); if (b) b.disabled = W.state === 'loading';
     const n = $('#vwait'); n.hidden = !W.waiting; n.textContent = W.waiting; n.setAttribute('aria-label', `${W.waiting} từ chờ ghi vào Sheet`);
   }
@@ -777,7 +777,7 @@
     box.innerHTML = `<div class="vprog">${K.i ? tool('v-go', '←', ' data-v="-1" aria-label="Thẻ trước"') : ''}<div><span class="small soft">Thẻ ${K.i + 1} / ${K.q.length}</span><div class="bar"><i style="width:${Math.round(K.i / K.q.length * 100)}%"></i></div></div>
         <div class="vtools">${en || K.open ? tool('say', 'Nghe từ', ` data-say="${esc(w.en)}"`) : ''}${K.open && w.ex ? tool('say', 'Nghe câu', ` data-say="${esc(w.ex)}"`) : ''}${K.open ? tool('v-flip', ask ? 'Làm lại' : 'Lật lại') + tool('v-tick', w.tick ? 'Đã nhớ ✓' : 'Tick đã nhớ', ` aria-pressed="${!!w.tick}"`) : ''}</div>${tool('v-go', 'Bỏ qua →', ' data-v="1"')}</div>
       <div class="flip${ask ? ' quiz' : ''}${K.open ? ' on' : ''}">${ask ? `<div class="f1 askcard"${K.open ? ' inert' : ''}>${ask.html}${askForm(ask, K)}</div>` : `<button type="button" class="f1" data-a="v-flip"${K.open ? ' tabindex="-1" aria-hidden="true"' : ''}>${en ? word : mean}${L.f === 'group' ? '' : `<span class="soft small">${esc(w.group)}</span>`}</button>`}
-      <div class="f2"${K.open ? '' : ' inert'}><div>${ask ? resLine(ask, K) : ''}${en ? mean + word : word + mean}</div>${w.syn || w.ex || w.ex2 ? `<div>${w.syn ? `<p><b>Đồng nghĩa:</b> ${esc(w.syn)}</p>` : ''}${w.ex ? `<p lang="en">${esc(w.ex)}</p>${w.exVi ? `<p class="soft">${esc(w.exVi)}</p>` : ''}` : ''}${w.ex2 ? `<p lang="en">${esc(w.ex2)}</p>` : ''}</div>` : ''}</div></div>
+      <div class="f2"${K.open ? '' : ' inert'}${ask ? '' : ' data-a="v-flip"'}><div>${ask ? resLine(ask, K) : ''}${en ? mean + word : word + mean}</div>${w.syn || w.ex || w.ex2 ? `<div>${w.syn ? `<p><b>Đồng nghĩa:</b> ${esc(w.syn)}</p>` : ''}${w.ex ? `<p lang="en">${esc(w.ex)}</p>${w.exVi ? `<p class="soft">${esc(w.exVi)}</p>` : ''}` : ''}${w.ex2 ? `<p lang="en">${esc(w.ex2)}</p>` : ''}</div>` : ''}</div></div>
       ${K.open ? `<div class="grade">${['Quên', 'Khó', 'Nhớ', 'Dễ'].map((t, g) => `<button class="btn${ask && K.hot === g ? ' hot' : ''}" type="button" data-a="v-rate" data-v="${g}">${t}<small>${planTxt(S.plan(s, g))}</small></button>`).join('')}</div>` : ask ? '' : '<button class="btn main vshow" type="button" data-a="v-flip">Lật thẻ</button>'}`;
     const t = $('#vans'); if (t) t.oninput = () => { K.text = t.value; };
   }
@@ -807,11 +807,14 @@
       <label class="f">Bắt gõ lại khi điểm dưới${sel('threshold', [[100, '100%'], [90, '90%'], [80, '80%'], [0, 'Không bắt gõ lại']])}</label>
       <label class="f">Ngày thi<input type="date" id="s-examDate" data-opt="examDate" value="${esc(o.examDate)}"></label></div>
       <div>${chk('asr', V.canTranscribe ? 'Chép lời khi ghi âm. Chrome và Edge gửi âm thanh lên máy chủ của họ để nhận dạng.' : 'Chép lời khi ghi âm. Trình duyệt này không hỗ trợ.')}${chk('strict', 'Chấm cả viết hoa và dấu câu')}</div>
-      <h3>Tiến độ</h3><p id="sync">${esc(S.persistent ? SYNC[S.cloud.status] : 'Trình duyệt đang chặn lưu dữ liệu. Tiến độ sẽ mất khi đóng trang.')}</p>
-      <div class="row"><button class="btn quiet" type="button" data-a="export">Xuất file tiến độ</button><label class="btn quiet" for="imp">Nhập file tiến độ</label><input type="file" id="imp" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px"></div>
+      <h3>Tiến độ</h3><p id="sync">${esc(S.persistent ? syncTxt() : 'Trình duyệt đang chặn lưu dữ liệu. Tiến độ sẽ mất khi đóng trang.')}</p>
+      <div class="row">${W.canBridge() ? `<button class="btn quiet" type="button" data-a="v-link">${W.bridged ? 'Đồng bộ các máy' : 'Nối để đồng bộ'}</button>` : ''}<button class="btn quiet" type="button" data-a="export">Xuất file tiến độ</button><label class="btn quiet" for="imp">Nhập file tiến độ</label><input type="file" id="imp" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px"></div>
       <p class="small soft">Nhập được cả file sao lưu của Writing Task 2 Studio cũ. Dữ liệu được gộp, không ghi đè bài mới hơn.</p></div>`);
   }
-  S.cloud.onStatus(s => { const e = $('#sync'); if (e) e.textContent = SYNC[s]; });
+  const SYNC2 = { off: 'Tiến độ lưu trên trình duyệt này. Muốn mọi máy giống nhau, hãy bấm Nối để đồng bộ.', saving: 'Đang đồng bộ…', ok: 'Đã đồng bộ tick, lịch ôn, điểm test và bài viết. Bản ghi âm chỉ ở máy này.', wait: 'Chưa đồng bộ được. Trang sẽ tự thử lại khi bạn mở lại trang.', old: 'Tick đã đồng bộ. Lịch ôn, điểm test và bài viết thì chưa: script trong Sheet cần cập nhật.', denied: 'Khóa không còn đúng. Hãy ngắt kết nối rồi nối lại.', full: 'Tiến độ quá lớn nên script không lưu được. Tick vẫn ghi vào Sheet.' };
+  const syncTxt = () => W.canBridge() ? SYNC2[SY.status] : SYNC[S.cloud.status];
+  const syncDraw = () => { const e = $('#sync'); if (e) e.textContent = syncTxt(); };
+  S.cloud.onStatus(syncDraw); SY.onStatus(syncDraw);
   function refBook(i) {
     const r = D.ref[i];
     open('Sổ tay', `<div class="row" style="margin-bottom:18px;gap:6px">${D.ref.map((x, k) => `<button class="btn quiet" type="button" data-a="ref" data-v="${k}" aria-pressed="${k === i}">${esc(x.name)}</button>`).join('')}</div>${r.html}`);
@@ -910,7 +913,7 @@
     'r-rate': b => { const id = R.q.shift(), g = +b.dataset.v; DY.did('card'); S.rate(id, g); vTick(id, g); S.tick(); if (g === 0) R.q.push(id); else R.n++; clearAsk(R); R.open = false; V.stop(); drawNav(); review(); scrollTo(0, 0); },
     'r-del': b => { S.unenroll(b.dataset.v); drawCards(); drawNav(); toast('Đã bỏ thẻ.'); },
     'r-add': () => { open('Tạo thẻ riêng', `<form id="addCard" class="stack"><label class="f">Mặt trước, ví dụ nghĩa tiếng Việt<input type="text" id="cf" required maxlength="400"></label><label class="f">Mặt sau, tiếng Anh<input type="text" id="cb" required maxlength="600"></label><label class="f">Ghi chú<input type="text" id="cn" maxlength="400"></label><button class="btn main">Lưu thẻ</button></form>`); $('#cf').focus(); },
-    'v-flip': vFlipTo,
+    'v-flip': b => { if (b && b.matches('.f2') && String(getSelection())) return; vFlipTo(); }, // đang bôi đen chữ thì không lật
     'v-tab': b => { VW.tab = b.dataset.v; vocab(); scrollTo(0, 0); $(`[data-a=v-tab][data-v=${VW.tab}]`).focus({ preventScroll: true }); },
     'd-go': b => { learn(b.dataset.f, b.dataset.v); vocab(); scrollTo(0, 0); vFocus(); },
     'v-learn': b => { learn('group', b.dataset.v); vocab(); scrollTo(0, 0); vFocus(); },
@@ -935,12 +938,15 @@
     't-back': () => testGo(-1),
     't-skip': () => { const q = T.qs[T.i]; q.text = ''; q.pick = ''; testGo(1); },
     't-pick': b => { T.qs[T.i].pick = b.dataset.v; testGo(1); },
-    'v-link': () => {
+    'v-link': (b, pair) => {
       moreOff();
-      open('Nối để ghi vào Sheet', W.bridged ? `<div class="stack"><p>Trang đang ghi tick vào Sheet của bạn.</p><div class="row"><button class="btn quiet" type="button" data-a="v-unlink">Ngắt kết nối trên máy này</button></div></div>`
-        : `<form id="linkSheet" class="stack" autocomplete="off"><p>Dán link và khóa từ script trong Sheet của bạn. Hai thứ này chỉ lưu trên trình duyệt này.</p><label class="f">Link ứng dụng web<input type="text" id="lurl" required spellcheck="false" autocapitalize="off" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="f">Khóa<input type="password" id="lkey" required autocomplete="off"></label><p id="lmsg" role="status"></p><button class="btn main">Kiểm tra và nối</button></form>`);
+      open('Đồng bộ các máy', W.bridged && !pair ? `<div class="stack"><p id="sync" role="status">${esc(syncTxt())}</p><p>Nối thêm điện thoại hoặc máy khác: chép link dưới đây, gửi cho chính bạn, rồi mở link trên máy đó. Link có chứa khóa, nên đừng gửi cho ai khác.</p><div class="row"><button class="btn main" type="button" data-a="v-pair">Chép link nối máy khác</button><button class="btn quiet" type="button" data-a="v-now">Đồng bộ ngay</button><button class="btn quiet" type="button" data-a="v-unlink">Ngắt kết nối trên máy này</button></div></div>`
+        : `<form id="linkSheet" class="stack" autocomplete="off"><p>${pair ? 'Link và khóa đã điền sẵn. Chỉ bấm nút nối khi chính bạn đã gửi link này.' : 'Cách nhanh: trên máy đã nối, bấm Đồng bộ các máy, chép link rồi mở link đó ở đây. Hoặc dán link và khóa từ script trong Sheet.'}</p><label class="f">Link ứng dụng web<input type="text" id="lurl" required spellcheck="false" autocapitalize="off" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="f">Khóa<input type="password" id="lkey" required autocomplete="off"></label><p id="lmsg" role="status"></p><button class="btn main">Kiểm tra và nối</button></form>`);
+      if (pair) { $('#lurl').value = pair.url; $('#lkey').value = pair.key; }
     },
-    'v-unlink': () => { W.disconnect(); dlg.close(); vocab(); toast('Đã ngắt kết nối ghi Sheet.'); },
+    'v-pair': () => { navigator.clipboard.writeText(W.pairLink()).then(() => toast('Đã chép link. Mở link này trên máy kia.'), () => toast('Trình duyệt không cho chép link.')); },
+    'v-now': () => { SY.run(); W.stale(); if (route.tab === 'vocab') W.refresh(); },
+    'v-unlink': () => { W.disconnect(); SY.reset(); dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã ngắt kết nối trên máy này.'); },
     'v-sync': () => W.refresh(true),
     export: () => saveFile('ielts-studio-' + S.dayKey() + '.json', new Blob([S.exportData()], { type: 'application/json' }))
   };
@@ -984,7 +990,7 @@
     if (e.target.id === 'linkSheet') {
       const b = $('button.main', e.target), m = $('#lmsg'); b.disabled = true; m.textContent = 'Đang kiểm tra…';
       W.connect($('#lurl').value, $('#lkey').value).then(c => {
-        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Tick sẽ tự ghi vào Sheet.'); return; }
+        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Các máy sẽ tự đồng bộ.'); SY.reset(); SY.run(); return; }
         b.disabled = false; m.textContent = { url: 'Link chưa đúng. Link phải bắt đầu bằng https://script.google.com/macros/s/ và kết thúc bằng /exec.', denied: 'Khóa chưa đúng. Hãy chép lại khóa trong Execution log.', columns: 'Script không thấy trang Vocabulary hoặc các cột English, Tiếng Việt, Remembered?.', store: 'Trình duyệt đang chặn lưu dữ liệu.' }[c] || 'Chưa nối được. Kiểm tra mạng, và phần Who has access của script phải là Anyone.';
       });
       return;
@@ -1032,6 +1038,7 @@
   /* ---------- Điều hướng ---------- */
   let route = { tab: 'home', id: '' };
   function go() {
+    const pair = W.pairOf(location.hash.slice(1)); if (pair) history.replaceState(null, '', '#vocab'); // bỏ khóa khỏi thanh địa chỉ
     const h = location.hash.slice(1); let m;
     if (h === 'drill') { location.replace('#drill-' + OR.rand()); return; }
     OR.abort(); if (ctl) ctl.abort();
@@ -1050,6 +1057,7 @@
     else { route = { tab: 'home', id: '' }; home(); }
     if (['home', 'review', 'vocab'].includes(route.tab)) delete main.dataset.kind;
     document.body.classList.toggle('inroom', !!$('.room')); drawNav();
+    if (pair && W.canBridge()) A['v-link'](null, pair);
   }
   let ready = false;
   let galY = 0; // quay lại lưới Task 1 thì về đúng chỗ đang xem
@@ -1058,6 +1066,12 @@
   go(); ready = true;
 
   AI.start(() => {});
+  /* Máy khác vừa gửi tiến độ: chỉ vẽ lại trang chủ và trang chọn nhóm, không đụng vào bài đang làm */
+  SY.onChange(() => {
+    W.stale(); drawNav(); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
+    if (route.tab === 'home') { home(); scrollTo(0, y); } else if (route.tab === 'vocab') { if (!L && !T) { vocab(); scrollTo(0, y); } W.refresh(); }
+  });
+  SY.run();
   S.cloud.start(() => { if (ready && !$('textarea') && !V.live && !OR.on) go(); else drawNav(); }).then(() => RD.sync(false, synced));
   // Sheet: lấy lại khi quay về trang Từ vựng, nhiều nhất 10 phút một lần
   let shownDay = S.dayKey(); // để tab mở qua đêm thì sang kế hoạch ngày mới

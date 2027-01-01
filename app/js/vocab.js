@@ -76,14 +76,20 @@
   /* Cầu nối ghi tick khi không ở claude.ai: { url, key } */
   let bridge = null; try { bridge = JSON.parse(localStorage.getItem(BRIDGE) || 'null'); } catch (e) { /* bỏ qua */ }
   const inClaude = () => !!(window.claude && window.claude.use);
+  const send = async (b, o) => (await fetch(b.url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ key: b.key }, o)) })).json();
   async function post(b, ticks) {
-    const r = await fetch(b.url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: b.key, ticks }) });
-    const o = await r.json();
+    const o = await send(b, { ticks });
     if (!o || !o.ok) throw Object.assign(new Error('bridge'), { code: o && o.error === 'key' ? 'denied' : (o && o.error) || 'error' });
     return o.done;
   }
   X.canBridge = () => !inClaude();
   Object.defineProperty(X, 'bridged', { get: () => !!bridge });
+  X.call = o => bridge ? send(bridge, o) : Promise.reject(new Error('no bridge'));
+  /* Link mở trên máy khác thì form nối đã điền sẵn. Phần sau dấu # không gửi lên máy chủ web, nhưng có chứa khóa */
+  const URL0 = 'https://script.google.com/macros/s/';
+  X.pairLink = () => bridge ? `${location.origin}${location.pathname}#noi=${bridge.url.slice(URL0.length, -5)}.${bridge.key}` : '';
+  X.pairOf = h => { const m = /^noi=([\w-]+)\.([\w-]+)$/.exec(h); return m && { url: URL0 + m[1] + '/exec', key: m[2] }; };
+  X.stale = () => { X.checked = 0; };
   /* Thử link và khóa trước, được mới lưu. Trả về '' hoặc mã lỗi */
   X.connect = async (url, key) => {
     const b = { url: url.trim(), key: key.trim() };
