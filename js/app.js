@@ -698,7 +698,7 @@
         <button class="btn quiet vfb" type="button" data-a="v-filt" aria-expanded="${VW.filt}" aria-controls="vfilt"><span>Bộ lọc<i>: ${esc(now)}</i></span></button>
         <details class="vmore"${wasOpen ? ' open' : ''}><summary aria-label="Thêm: cập nhật từ Sheet, phím tắt"><span aria-hidden="true">⋯</span><b id="vwait" hidden></b></summary><div>
           <p class="small" id="vinfo" role="status"></p>
-          <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>
+          <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>${W.canBridge() ? `<button class="btn quiet" type="button" data-a="v-link">${W.bridged ? 'Kết nối ghi Sheet: đang bật' : 'Nối để ghi vào Sheet'}</button>` : ''}
           <p class="small soft vkeys"><b>Phím tắt</b><br>Phím cách: lật thẻ<br>1, 2, 3, 4: Quên, Khó, Nhớ, Dễ<br>← →: thẻ trước, bỏ qua</p></div></details></div>
       <div class="vset" id="vfilt"${VW.filt ? '' : ' hidden'}>${sel('topic', 'Chủ đề', [['', 'Tất cả chủ đề']].concat(topics.map(t => [t, t])))}${sel('group', 'Nhóm bài', [['', 'Tất cả nhóm']].concat(groups.map(t => [t, t + (score(t) ? ` (test ${tPct(score(t).ok, score(t).of)}%)` : '')])))}${sel('st', 'Lấy từ nào', ST)}${sel('order', 'Thứ tự', [['new', 'Mới thêm trước'], ['old', 'Theo Sheet'], ['mix', 'Trộn']])}${list ? '' : sel('size', 'Mỗi bộ', [['10', '10 từ'], ['20', '20 từ'], ['50', '50 từ']])}${gs ? `<div class="row end vtest"><span>Nhóm này có ${gs.length} từ, ${fresh ? `còn ${fresh} từ chưa học` : 'đã học hết'}.${sc ? ` Test gần nhất: <b>${tPct(sc.ok, sc.of)}%</b>.` : ''}</span><button class="btn ${fresh ? 'quiet' : 'main'}" type="button" data-a="t-group">Test nhóm này</button></div>` : ''}</div>
       ${list ? `<input type="search" id="vq" placeholder="Tìm từ hoặc nghĩa" aria-label="Tìm từ hoặc nghĩa" value="${esc(VW.q)}"><div id="vlist"></div>` : '<div id="flip"></div>'}</div>`;
@@ -873,6 +873,12 @@
     't-back': () => testGo(-1),
     't-skip': () => { const q = T.qs[T.i]; q.text = ''; q.pick = ''; testGo(1); },
     't-pick': b => { T.qs[T.i].pick = b.dataset.v; testGo(1); },
+    'v-link': () => {
+      moreOff();
+      open('Nối để ghi vào Sheet', W.bridged ? `<div class="stack"><p>Trang đang ghi tick vào Sheet của bạn.</p><div class="row"><button class="btn quiet" type="button" data-a="v-unlink">Ngắt kết nối trên máy này</button></div></div>`
+        : `<form id="linkSheet" class="stack" autocomplete="off"><p>Dán link và khóa từ script trong Sheet của bạn. Hai thứ này chỉ lưu trên trình duyệt này.</p><label class="f">Link ứng dụng web<input type="text" id="lurl" required spellcheck="false" autocapitalize="off" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="f">Khóa<input type="password" id="lkey" required autocomplete="off"></label><p id="lmsg" role="status"></p><button class="btn main">Kiểm tra và nối</button></form>`);
+    },
+    'v-unlink': () => { W.disconnect(); dlg.close(); vocab(); toast('Đã ngắt kết nối ghi Sheet.'); },
     'v-sync': () => W.refresh(true),
     export: () => saveFile('ielts-studio-' + S.dayKey() + '.json', new Blob([S.exportData()], { type: 'application/json' }))
   };
@@ -912,7 +918,16 @@
       return;
     }
     if (e.target.matches('[data-ask]')) { e.preventDefault(); const { w, x, draw } = askNow(); if (checkAsk(askOf(w), x)) { if (x === R) R.open = true; draw(); } return; }
-    e.preventDefault(); if (e.target.id !== 'addCard') return;
+    e.preventDefault();
+    if (e.target.id === 'linkSheet') {
+      const b = $('button.main', e.target), m = $('#lmsg'); b.disabled = true; m.textContent = 'Đang kiểm tra…';
+      W.connect($('#lurl').value, $('#lkey').value).then(c => {
+        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Tick sẽ tự ghi vào Sheet.'); return; }
+        b.disabled = false; m.textContent = { url: 'Link chưa đúng. Link phải bắt đầu bằng https://script.google.com/macros/s/ và kết thúc bằng /exec.', denied: 'Khóa chưa đúng. Hãy chép lại khóa trong Execution log.', columns: 'Script không thấy trang Vocabulary hoặc các cột English, Tiếng Việt, Remembered?.', store: 'Trình duyệt đang chặn lưu dữ liệu.' }[c] || 'Chưa nối được. Kiểm tra mạng, và phần Who has access của script phải là Anyone.';
+      });
+      return;
+    }
+    if (e.target.id !== 'addCard') return;
     const front = $('#cf').value.trim(), back = $('#cb').value.trim(); if (!front || !back) return;
     S.enroll('X:' + hash(front + back), { c: { front, back, note: $('#cn').value.trim() } }); dlg.close(); toast('Đã lưu thẻ.'); drawNav(); if (route.tab === 'review') review();
   });
