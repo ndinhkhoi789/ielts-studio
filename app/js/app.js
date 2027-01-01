@@ -1,7 +1,7 @@
 /* Các màn hình và điều hướng. */
 (function () {
   'use strict';
-  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, SY = window.Sync, st = S.st;
+  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, SY = window.Sync, AC = window.Account, st = S.st;
   const $ = (q, r) => (r || document).querySelector(q), $$ = (q, r) => Array.from((r || document).querySelectorAll(q));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -812,7 +812,21 @@
       <p class="small soft">Nhập được cả file sao lưu của Writing Task 2 Studio cũ. Dữ liệu được gộp, không ghi đè bài mới hơn.</p></div>`);
   }
   const SYNC2 = { off: 'Tiến độ lưu trên trình duyệt này. Muốn mọi máy giống nhau, hãy bấm Nối để đồng bộ.', saving: 'Đang đồng bộ…', ok: 'Đã đồng bộ tick, lịch ôn, điểm test và bài viết. Bản ghi âm chỉ ở máy này.', wait: 'Chưa đồng bộ được. Trang sẽ tự thử lại khi bạn mở lại trang.', old: 'Tick đã đồng bộ. Lịch ôn, điểm test và bài viết thì chưa: script trong Sheet cần cập nhật.', denied: 'Khóa không còn đúng. Hãy ngắt kết nối rồi nối lại.', full: 'Tiến độ quá lớn nên script không lưu được. Tick vẫn ghi vào Sheet.' };
-  const syncTxt = () => W.canBridge() ? SYNC2[SY.status] : SYNC[S.cloud.status];
+  const SYNC3 = { saving: 'Đang đồng bộ với tài khoản của bạn…', ok: 'Đã đồng bộ. Mọi máy đăng nhập tài khoản này có cùng tiến độ. Bản ghi âm chỉ ở máy này.', wait: 'Chưa có mạng. Tiến độ vẫn lưu trên máy này và sẽ tự gửi khi có mạng.', quota: 'Hôm nay đã dùng hết lượt miễn phí của Firebase. Tiến độ vẫn lưu trên máy này, trang sẽ tự thử lại.', denied: 'Tài khoản này chưa được phép lưu. Hãy kiểm tra Rules của Firestore.' };
+  const LOGIN = { 'popup-blocked': 'Trình duyệt chặn cửa sổ đăng nhập. Hãy cho phép cửa sổ bật lên rồi bấm lại.', 'popup-closed-by-user': 'Bạn đã đóng cửa sổ đăng nhập. Bấm lại khi sẵn sàng.', 'cancelled-popup-request': '', 'unauthorized-domain': 'Địa chỉ trang này chưa có trong Authorized domains của Firebase.', 'operation-not-allowed': 'Firebase chưa bật đăng nhập bằng Google.' };
+  const accDraw = () => {
+    const b = $('#btnAcc'), u = AC.user; b.hidden = !AC.on; b.textContent = u ? 'Tài khoản' : 'Đăng nhập';
+    const e = $('#accst'); if (e) { if (!!u !== !!e.dataset.in) accOpen(); else if (u) e.textContent = SYNC3[AC.status] || ''; }
+  };
+  function accOpen() {
+    const u = AC.user;
+    open('Tài khoản', u ? `<div class="stack"><p><b>${esc(u.name || u.email)}</b>${u.name ? `<br><span class="soft">${esc(u.email)}</span>` : ''}</p><p id="accst" data-in="1" role="status">${esc(SYNC3[AC.status] || '')}</p><div class="row"><button class="btn quiet" type="button" data-a="acc-out">Đăng xuất</button></div><p class="small soft">Đăng xuất thì tiến độ vẫn còn trên máy này.</p></div>`
+      : `<div class="stack"><p>Đăng nhập để điện thoại và máy tính có cùng tiến độ: lịch ôn, điểm test, kế hoạch, bài viết và kết nối với Sheet.</p><div class="row"><button class="btn main" type="button" data-a="acc-in" disabled>Đăng nhập bằng Google</button></div><p id="accst" role="status">Đang chuẩn bị…</p></div>`);
+    if (!u) AC.load().then(() => { const b = $('[data-a=acc-in]'); if (b) { b.disabled = false; $('#accst').textContent = ''; } }, () => { const e = $('#accst'); if (e) e.textContent = 'Chưa tải được phần đăng nhập. Kiểm tra mạng rồi mở lại khung này.'; });
+  }
+  AC.onStatus(() => { accDraw(); syncDraw(); });
+  AC.askMerge(mail => Promise.resolve(confirm(`Máy này đang có tiến độ của một tài khoản khác. Gộp tiến độ đó vào ${mail}?`)));
+  const syncTxt = () => AC.user ? SYNC3[AC.status] || '' : W.canBridge() ? SYNC2[SY.status] : SYNC[S.cloud.status];
   const syncDraw = () => { const e = $('#sync'); if (e) e.textContent = syncTxt(); };
   S.cloud.onStatus(syncDraw); SY.onStatus(syncDraw);
   function refBook(i) {
@@ -944,6 +958,9 @@
         : `<form id="linkSheet" class="stack" autocomplete="off"><p>${pair ? 'Link và khóa đã điền sẵn. Chỉ bấm nút nối khi chính bạn đã gửi link này.' : 'Cách nhanh: trên máy đã nối, bấm Đồng bộ các máy, chép link rồi mở link đó ở đây. Hoặc dán link và khóa từ script trong Sheet.'}</p><label class="f">Link ứng dụng web<input type="text" id="lurl" required spellcheck="false" autocapitalize="off" placeholder="https://script.google.com/macros/s/…/exec"></label><label class="f">Khóa<input type="password" id="lkey" required autocomplete="off"></label><p id="lmsg" role="status"></p><button class="btn main">Kiểm tra và nối</button></form>`);
       if (pair) { $('#lurl').value = pair.url; $('#lkey').value = pair.key; }
     },
+    acc: () => accOpen(),
+    'acc-in': b => { b.disabled = true; AC.login().then(c => { b.disabled = false; if (!c) { toast('Đã đăng nhập.'); return; } const e = $('#accst'); if (e) e.textContent = c in LOGIN ? LOGIN[c] : 'Chưa đăng nhập được. Nếu đang mở trong Zalo hay Facebook, hãy mở trang bằng Safari hoặc Chrome.'; }); },
+    'acc-out': b => { b.disabled = true; AC.logout().then(() => toast('Đã đăng xuất.')); },
     'v-pair': () => { navigator.clipboard.writeText(W.pairLink()).then(() => toast('Đã chép link. Mở link này trên máy kia.'), () => toast('Trình duyệt không cho chép link.')); },
     'v-now': () => { SY.run(); W.stale(); if (route.tab === 'vocab') W.refresh(); },
     'v-unlink': () => { W.disconnect(); SY.reset(); dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã ngắt kết nối trên máy này.'); },
@@ -990,7 +1007,7 @@
     if (e.target.id === 'linkSheet') {
       const b = $('button.main', e.target), m = $('#lmsg'); b.disabled = true; m.textContent = 'Đang kiểm tra…';
       W.connect($('#lurl').value, $('#lkey').value).then(c => {
-        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Các máy sẽ tự đồng bộ.'); SY.reset(); SY.run(); return; }
+        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Các máy sẽ tự đồng bộ.'); SY.reset(); SY.run(); AC.saveSheet().catch(() => {}); return; }
         b.disabled = false; m.textContent = { url: 'Link chưa đúng. Link phải bắt đầu bằng https://script.google.com/macros/s/ và kết thúc bằng /exec.', denied: 'Khóa chưa đúng. Hãy chép lại khóa trong Execution log.', columns: 'Script không thấy trang Vocabulary hoặc các cột English, Tiếng Việt, Remembered?.', store: 'Trình duyệt đang chặn lưu dữ liệu.' }[c] || 'Chưa nối được. Kiểm tra mạng, và phần Who has access của script phải là Anyone.';
       });
       return;
@@ -1067,11 +1084,14 @@
 
   AI.start(() => {});
   /* Máy khác vừa gửi tiến độ: chỉ vẽ lại trang chủ và trang chọn nhóm, không đụng vào bài đang làm */
-  SY.onChange(() => {
-    W.stale(); drawNav(); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
-    if (route.tab === 'home') { home(); scrollTo(0, y); } else if (route.tab === 'vocab') { if (!L && !T) { vocab(); scrollTo(0, y); } W.refresh(); }
-  });
-  SY.run();
+  let tickT = 0; // tick của máy kia nằm trong Sheet: lấy lại nhiều nhất mỗi phút một lần
+  const tickPull = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; W.stale(); if (route.tab === 'vocab') W.refresh(); }, Math.max(0, 60000 - (Date.now() - W.checked))); };
+  const fresh = () => {
+    tickPull(); drawNav(); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
+    if (route.tab === 'home') { home(); scrollTo(0, y); } else if (route.tab === 'vocab' && !L && !T) { vocab(); scrollTo(0, y); }
+  };
+  SY.onChange(fresh); AC.onChange(fresh);
+  SY.run(); accDraw(); AC.start();
   S.cloud.start(() => { if (ready && !$('textarea') && !V.live && !OR.on) go(); else drawNav(); }).then(() => RD.sync(false, synced));
   // Sheet: lấy lại khi quay về trang Từ vựng, nhiều nhất 10 phút một lần
   let shownDay = S.dayKey(); // để tab mở qua đêm thì sang kế hoạch ngày mới

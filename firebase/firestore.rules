@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// IELTS Studio. Each signed-in person can read and write their own data only.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mine(uid) { return request.auth != null && request.auth.uid == uid; }
+
+    // One study record: bucket, id, the device's time, the record as JSON, the server's time
+    match /users/{uid}/rec/{id} {
+      allow read: if mine(uid);
+      allow create, update: if mine(uid)
+        && request.resource.data.keys().hasOnly(['b', 'id', 't', 'r', 's'])
+        && request.resource.data.b in ['sent', 'srs', 'done', 'star', 'log', 'draft']
+        && request.resource.data.id is string
+        && request.resource.data.t is number
+        && request.resource.data.r is string
+        && request.resource.data.r.size() < 500000
+        && request.resource.data.s == request.time;
+    }
+
+    // The owner's own link to the script in their Google Sheet
+    match /users/{uid}/private/sheet {
+      allow read, delete: if mine(uid);
+      allow create, update: if mine(uid)
+        && request.resource.data.keys().hasOnly(['url', 'key'])
+        && request.resource.data.url is string && request.resource.data.url.size() < 300
+        && request.resource.data.key is string && request.resource.data.key.size() < 200;
+    }
+  }
+}
