@@ -1,0 +1,10 @@
+# Raw materials, old backups and personal study data: not part of the website
+_src/
+
+# Local tool settings
+.claude/
+
+# System files
+Thumbs.db
+desktop.ini
+.DS_Store
