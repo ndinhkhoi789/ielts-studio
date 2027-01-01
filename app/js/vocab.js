@@ -2,10 +2,11 @@
    Trang chỉ ghi vào một chỗ: ô tick ở cột Remembered? của từ người dùng vừa bấm. Mọi ô khác chỉ đọc.
    Có ba nguồn, bản mới nhất thắng: bản kèm trong data/vocab.js, bản lưu trên máy, bản lấy trực tiếp.
    - Trên claude.ai: đọc qua kết nối Google Sheets của người đang mở trang.
-   - Mở ở nơi khác: đọc bằng link, chỉ được khi Sheet cho người có link xem. */
+   - Mở ở nơi khác: đọc bằng link, chỉ được khi Sheet cho người có link xem.
+     Ghi tick thì qua script của chủ Sheet (google-sheet/tick-script.gs). Link và khóa chỉ nằm trên máy người dùng. */
 (function () {
   'use strict';
-  const ID = '1rrLrlA6cF7ywkVlq57KMfdeZlzwkgsOteFTSptsZBxU', TAB = 'Vocabulary', GID = 1, KEY = 'ielts_vocab_live', PEND = 'ielts_vocab_ticks', STEP = 600, FRESH = 600000;
+  const ID = '1rrLrlA6cF7ywkVlq57KMfdeZlzwkgsOteFTSptsZBxU', TAB = 'Vocabulary', GID = 1, KEY = 'ielts_vocab_live', PEND = 'ielts_vocab_ticks', BRIDGE = 'ielts_sheet_bridge', STEP = 600, FRESH = 600000;
   /* Tìm cột theo tên ở hàng đầu, nên chèn hay đổi chỗ cột trong Sheet vẫn chạy */
   const COLS = { en: /^english/i, syn: /^synonym/i, ipa: /^pronun/i, vi: /^tiếng việt/i, group: /^group/i, topic: /^topic/i, ex: /^example 1/i, exVi: /^dịch example 1/i, ex2: /^example 2/i, tick: /^remembered/i };
   const FIELDS = Object.keys(COLS);
@@ -72,6 +73,38 @@
     const set = (range, values) => mcp.callTool('Google Sheets', 'update_values', { spreadsheetId: ID, range, values });
     return { get, set };
   }
+  /* Cầu nối ghi tick khi không ở claude.ai: { url, key } */
+  let bridge = null; try { bridge = JSON.parse(localStorage.getItem(BRIDGE) || 'null'); } catch (e) { /* bỏ qua */ }
+  const inClaude = () => !!(window.claude && window.claude.use);
+  async function post(b, ticks) {
+    const r = await fetch(b.url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: b.key, ticks }) });
+    const o = await r.json();
+    if (!o || !o.ok) throw Object.assign(new Error('bridge'), { code: o && o.error === 'key' ? 'denied' : (o && o.error) || 'error' });
+    return o.done;
+  }
+  X.canBridge = () => !inClaude();
+  Object.defineProperty(X, 'bridged', { get: () => !!bridge });
+  /* Thử link và khóa trước, được mới lưu. Trả về '' hoặc mã lỗi */
+  X.connect = async (url, key) => {
+    const b = { url: url.trim(), key: key.trim() };
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(b.url)) return 'url';
+    if (!b.key) return 'denied';
+    try { await post(b, []); } catch (e) { return e.code || 'net'; }
+    bridge = b; try { localStorage.setItem(BRIDGE, JSON.stringify(b)); } catch (e) { return 'store'; }
+    X.ticking = ''; push(); return '';
+  };
+  X.disconnect = () => { bridge = null; try { localStorage.removeItem(BRIDGE); } catch (e) { /* bỏ qua */ } };
+  async function pushBridge() {
+    const keys = Object.keys(pend).slice(0, 200), list = keys.map(k => pend[k]), done = await post(bridge, list.map(p => ({ en: p.en, vi: p.vi, v: !!p.v })));
+    if (!Array.isArray(done) || done.length !== list.length) throw new Error('shape');
+    let last = '', gone = '';
+    keys.forEach((k, i) => {
+      const p = list[i];
+      if (done[i]) { last = p.en; sent[k] = { v: p.v, t: Date.now() }; } else gone = p.en;
+      if (pend[k] === p) { delete pend[k]; keep(); }
+    });
+    store(); tsay(last ? 'ok' : 'gone', last || gone);
+  }
   const why = e => { const c = String((e && e.code) || ''); return c === 'no_mcp' || /not_connected|not_found/.test(c) ? 'connect' : /denied|consent|unauth|forbidden/.test(c) ? 'denied' : 'error'; };
 
   /* Ghi các tick đang chờ. Tìm lại hàng theo từ và nghĩa ngay trước khi ghi, vì Sheet có thể vừa được sắp xếp lại. */
@@ -83,6 +116,7 @@
     busy = (async () => {
       tsay('saving');
       try {
+        if (!inClaude() && bridge) { await pushBridge(); return; }
         const { get, set } = await sheet(), head = ((await get(`${TAB}!A1:Z1`))[0] || []).map(x => String(x == null ? '' : x).trim());
         const at = f => head.findIndex(h => COLS[f].test(h)), L = f => String.fromCharCode(65 + at(f));
         if (at('en') < 0 || at('vi') < 0 || at('tick') < 0) throw new Error('columns');
