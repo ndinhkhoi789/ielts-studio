@@ -89,6 +89,7 @@
   const URL0 = 'https://script.google.com/macros/s/';
   X.pairLink = () => bridge ? `${location.origin}${location.pathname}#noi=${bridge.url.slice(URL0.length, -5)}.${bridge.key}` : '';
   X.pairOf = h => { const m = /^noi=([\w-]+)\.([\w-]+)$/.exec(h); return m && { url: URL0 + m[1] + '/exec', key: m[2] }; };
+  X.bridge = () => bridge && { url: bridge.url, key: bridge.key };
   X.stale = () => { X.checked = 0; };
   /* Thử link và khóa trước, được mới lưu. Trả về '' hoặc mã lỗi */
   X.connect = async (url, key) => {

@@ -3,8 +3,8 @@
    Trong lúc gộp mà máy khác vừa gửi, script từ chối vì rev đã đổi; khi đó lấy lại và gộp lần nữa. */
 (function () {
   'use strict';
-  const S = window.Store, W = window.Vocab, WAIT = 15000, GAP = 20000;
-  let rev = -1, dirty = true, busy = null, timer = 0, last = 0, status = 'off';
+  const S = window.Store, W = window.Vocab, WAIT = 2500, POLL = 8000, IDLE = 600000;
+  let rev = -1, dirty = true, busy = null, timer = 0, last = 0, used = Date.now(), status = 'off';
   const subs = [], changes = [];
   const say = s => { status = s; subs.forEach(f => f(s)); };
 
@@ -26,17 +26,21 @@
   }
   function run() {
     clearTimeout(timer); timer = 0;
-    if (!W.bridged || !W.canBridge()) { say('off'); return Promise.resolve(); }
+    if (!W.bridged || !W.canBridge() || (window.Account && window.Account.user)) { // đã đăng nhập thì tài khoản lo phần này
+      say('off'); return Promise.resolve(); }
     if (busy) return busy;
-    last = Date.now(); say('saving');
+    last = Date.now(); if (dirty || status !== 'ok') say('saving');
     busy = round().then(() => say('ok'), e => say({ request: 'old', key: 'denied', full: 'full' }[e && e.error] || 'wait'))
       .then(() => { busy = null; if (dirty && status === 'ok') later(); });
     return busy;
   }
-  const later = () => { if (!timer && W.bridged) timer = setTimeout(run, WAIT); };
+  const later = () => { if (!timer && W.bridged && !(window.Account && window.Account.user)) timer = setTimeout(run, WAIT); };
 
   S.onPut(() => { dirty = true; later(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden ? dirty : Date.now() - last > GAP) run(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden ? dirty : Date.now() - last > 3000) run(); });
+  /* Đang mở trang thì cứ khoảng 8 giây hỏi một lần xem máy kia có gì mới. Bỏ trang đó 10 phút thì thôi hỏi */
+  ['pointerdown', 'keydown', 'scroll'].forEach(k => addEventListener(k, () => { const back = Date.now() - used > IDLE; used = Date.now(); if (back) run(); }, { passive: true, capture: true }));
+  setInterval(() => { if (W.bridged && !document.hidden && !busy && !timer && Date.now() - used < IDLE && Date.now() - last > POLL) run(); }, 2000);
   addEventListener('online', () => run());
   window.Sync = { run, reset: () => { rev = -1; dirty = true; }, onStatus: f => subs.push(f), onChange: f => changes.push(f), get status() { return W.bridged ? status : 'off'; } };
 })();

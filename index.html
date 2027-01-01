@@ -17,7 +17,8 @@
 <header class="top">
   <a class="brand" href="#home">IELTS Studio</a>
   <nav id="nav" aria-label="Các phần"></nav>
-  <button class="gear" id="btnSet" type="button" data-a="settings">Cài đặt</button>
+  <div class="tools"><button class="gear" id="btnAcc" type="button" data-a="acc" hidden>Đăng nhập</button>
+  <button class="gear" id="btnSet" type="button" data-a="settings">Cài đặt</button></div>
 </header>
 <main id="main" tabindex="-1"><p class="boot">Đang mở bộ bài học…</p></main>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
@@ -36,7 +37,9 @@
 <script src="data/vocab.js"></script>
 <script src="js/vocab.js"></script>
 <script src="js/words.js"></script>
+<script src="data/firebase.js"></script>
 <script src="js/sync.js"></script>
+<script src="js/account.js"></script>
 <script src="js/oral.js"></script>
 <script src="js/daily.js"></script>
 <script src="js/road.js"></script>
