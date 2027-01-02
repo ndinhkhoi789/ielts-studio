@@ -1,7 +1,7 @@
 /* Các màn hình và điều hướng. */
 (function () {
   'use strict';
-  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, SY = window.Sync, AC = window.Account, st = S.st;
+  const S = window.Store, V = window.Voice, AI = window.AI, D = window.DATA, W = window.Vocab, WD = window.Words, SH = window.Sheet, SY = window.Sync, AC = window.Account, st = S.st;
   const $ = (q, r) => (r || document).querySelector(q), $$ = (q, r) => Array.from((r || document).querySelectorAll(q));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -44,8 +44,9 @@
     }
     if (a[0] === 'W') {
       const w = W.byId.get(id);
-      return w ? { kind: 'flip', label: 'Từ vựng', front: w.vi, back: w.en, vi: [w.ipa, w.syn && 'Đồng nghĩa: ' + w.syn, w.ex].filter(Boolean).join('\n'), src: w.group, href: '#vocab', say: 1 } : null;
+      return w ? { kind: 'flip', label: 'Từ vựng', front: w.vi, back: w.en, vi: [w.ipa, w.syn && 'Đồng nghĩa: ' + w.syn, w.ex, w.mine && 'Câu của bạn: ' + w.mine].filter(Boolean).join('\n'), src: w.group, href: '#vocab', say: 1 } : null;
     }
+    if (a[0] === 'P') return PA.card(id);
     const c = st.srs[id] && st.srs[id].c;
     return c ? { kind: 'flip', label: 'Thẻ riêng', front: c.front, back: c.back, vi: c.note, src: 'Thẻ riêng', say: 1 } : null;
   }
@@ -55,10 +56,11 @@
   let toastT = 0;
   function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
   V.warn = toast;
-  const NAV = [['home', 'Hôm nay'], ['speaking', 'Speaking'], ['task1', 'Task 1'], ['task2', 'Task 2'], ['vocab', 'Từ vựng'], ['review', 'Ôn tập']];
+  const NAV = [['home', 'Hôm nay'], ['vocab', 'Từ vựng'], ['speaking', 'Speaking'], ['writing', 'Writing'], ['review', 'Ôn tập']];
   function drawNav() {
-    const n = dueCards().length, h = RD.left();
-    $('#nav').innerHTML = NAV.map(([k, t]) => `<a href="#${k}"${route.tab === k ? ' aria-current="page"' : ''}>${t}${k === 'review' && n ? ` <b>${n > 99 ? '99+' : n}</b>` : ''}${k === 'home' && h ? ` <b title="Còn ${h} khối trong lộ trình hôm nay">${h}</b>` : ''}</a>`).join('');
+    const n = dueCards().length, h = RD.left(), wr = route.tab === 'task1' || route.tab === 'task2';
+    $('#nav').innerHTML = NAV.map(([k, t]) => `<a href="#${k === 'writing' ? st.set.wt === 'task1' ? 'task1' : 'task2' : k}"${route.tab === k || (k === 'writing' && wr) ? ' aria-current="page"' : ''}>${t}${k === 'review' && n ? ` <b>${n > 99 ? '99+' : n}</b>` : ''}${k === 'home' && h ? ` <b title="Còn ${h} khối trong lộ trình hôm nay">${h}</b>` : ''}</a>`).join('');
+    const p = $('#btnProg'); if (route.tab === 'dash') p.setAttribute('aria-current', 'page'); else p.removeAttribute('aria-current');
   }
   async function saveFile(name, blob) {
     if (window.claude && window.claude.use) {
@@ -76,34 +78,62 @@
     if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
   }
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => { if (route.tab === 'home' && !loginTip() === !!$('.tip')) home(); });
 
   /* ---------- Hôm nay ---------- */
+  const meter = (t, n, m) => `<div class="meter"><span>${t}</span><b>${n} / ${m}</b><div class="bar"><i style="width:${m ? n / m * 100 : 0}%"></i></div></div>`;
+  const coreMeters = () => { const c = W.core(); return meter('Nhớ nghĩa', c.filter(x => x.tick).length, c.length) + meter('Đã tự đặt câu', c.filter(x => x.mine).length, c.length); };
+  /* Mỗi lần học một bộ 10 từ, ưu tiên từ cốt lõi */
+  const perDay = () => Math.min(SET, new Set(W.rows.filter(w => vState(w) === 'new').map(w => w.id)).size);
+  /* Việc đang làm dở, mới nhất trên bất kỳ máy nào: bộ từ, bộ paraphrase hoặc bài đang mở */
+  function going() {
+    const o = [], d = st.draft.deck, L0 = st.set.last, q = st.draft.pdeck, l = lastInfo(L0), pa = PA.at();
+    if (T && !T.end) o.push([d ? d.t : 0, '#vocab', `Test ${T.name}, câu ${T.i + 1} / ${T.qs.length}`]);
+    else if (L && K && !K.pick) o.push([d ? d.t : 0, '#vocab', K.i < K.q.length ? `${L.v || 'Từ mới'}, thẻ ${K.i + 1} / ${K.q.length}` : `Test từ vừa học, ${L.v || 'từ mới'}`]);
+    if (pa && pa.i < pa.n) o.push([q ? q.t : 0, '#paraphrase', `Paraphrase ${pa.name}, ${pa.i + 1} / ${pa.n}`]);
+    if (l) o.push([(st.draft['set:last'] || {}).t || 0, '#' + L0, l]);
+    return o.sort((a, b) => b[0] - a[0])[0];
+  }
+  const more = (small, name, sub, act) => `<div class="cont"><div><span class="small">${small}</span><b>${esc(name)}</b>${sub ? `<span class="small">${esc(sub)}</span>` : ''}</div>${act}</div>`;
+  const loginTip = () => AC.on && !AC.user && AC.status === 'out' ? '<div class="tip"><p><b>Đăng nhập để máy tính và điện thoại luôn giống nhau.</b> Làm tới đâu ở máy này, mở máy kia học tiếp từ đó.</p><button type="button" class="btn main" data-a="acc">Đăng nhập</button></div>' : '';
   function home() {
-    const due = dueCards().length, streak = S.streak(), last = st.set.last, L = lastInfo(last);
-    const ex = st.set.examDate && Math.round((new Date(st.set.examDate + 'T00:00') - S.midnight(0)) / S.DAY);
-    const facts = [streak ? `Bạn đã học ${streak} ngày liên tiếp.` : '', st.set.examDate && ex >= 0 ? (ex ? `Còn ${ex} ngày đến ngày thi.` : 'Hôm nay là ngày thi.') : ''].filter(Boolean).join(' ');
+    const g = going(), streak = S.streak();
+    main.innerHTML = `<div class="home"><div class="stack">${loginTip()}${g ? more('Đang học dở', g[2], '', `<a class="btn pencil" href="${g[1]}">Học tiếp</a>`) : ''}${RD.html()}</div><aside>${RD.path()}
+      <section><div class="row end"><h2>Từ cốt lõi</h2><a href="#dashboard">Xem Dashboard</a></div><p class="small soft">Từ trong Sheet của bạn mà bài mẫu Writing và Speaking dùng nhiều nhất.</p>${coreMeters()}</section>
+      ${streak > 1 ? `<section><p class="soft">Bạn đã học ${streak} ngày liên tiếp.</p></section>` : ''}</aside></div>`;
+  }
+
+  /* ---------- Dashboard: học tới đâu, yếu ở đâu, làm gì tiếp ---------- */
+  const CAUSES = { 't/f/ng': 'Đúng, Sai, Không có', technique: 'cách làm bài', matching: 'nối thông tin', grammar: 'loại từ, số nhiều', distractor: 'dính bẫy', trap: 'dính bẫy', spelling: 'chính tả', 'left blank': 'bỏ trống', listening: 'nghe sai từ', comprehension: 'hiểu sai ý', 'word type': 'sai loại từ', mcq: 'trắc nghiệm', 'missed it': 'nghe sót', vocabulary: 'từ vựng', number: 'con số', format: 'cách ghi' };
+  const CAUSE = s => CAUSES[String(s).toLowerCase()] || s;
+  function dash() {
+    const last = st.set.last, R0 = RD.stats(), core = W.core(), cOk = core.filter(x => x.tick).length, all = W.rows.length, ok = W.rows.filter(w => w.tick).length, pa = PA.known(), er = ER.count('Writing'), due = dueCards().length;
+    const hb = (t, v, m, href) => `<li><a class="hb" href="${href}"><span>${t}</span><b>${num(v)} / ${num(m)}</b><div class="bar"><i class="g" style="width:${m ? v / m * 100 : 0}%"></i></div></a></li>`;
+    const hc = (t, n, top, unit) => `<li class="hb"><span>${esc(t)}</span><b>${n}${unit || ''}</b><div class="bar"><i style="width:${top ? n / top * 100 : 0}%"></i></div></li>`;
+    const rd = ER.causes('Reading'), ls = ER.causes('Listening'), top = Math.max(1, ...rd.concat(ls).map(x => x.n)), tf = rd[0] && /T\/?F|NG|Y\/N|TRUE|đúng.*sai/i.test(rd[0].k);
+    const topics = tally('topic').filter(x => x.k && x.n >= 20).map(x => [x, x.ok / x.n]).sort((a, b) => a[1] - b[1]).slice(0, 5);
+    const need = core.length - cOk, next = due >= 20 ? ['#review', `Ôn ${due} thẻ đến hạn`, 'Thẻ để lâu càng dễ quên, nên ôn trước khi học từ mới.'] : tf && pa.ok < 20 ? ['#paraphrase', 'Luyện Đúng, Sai, Không có', `Nhóm này gây ${rd[0].n} lỗi Reading, nhiều nhất trong sổ lỗi.`] : need ? ['#vocab', 'Học tiếp từ cốt lõi', `Còn ${need} từ, khoảng ${Math.max(1, Math.ceil(need / Math.max(1, R0.days)))} từ mỗi ngày là kịp ngày thi.`] : ['#errors', 'Sửa lỗi Writing trong sổ lỗi', `Còn ${ER.left()} lỗi chưa sửa.`];
+    const line = (name, a) => a.length ? `<div class="sc"><span>${name}</span><div class="pts" role="img" aria-label="${name}: ${a.map(x => x.d + ' được ' + x.v).join(', ')}">${a.slice(-10).map(x => `<span><b>${x.v}</b><i style="height:${Math.max(4, x.v / 40 * 72)}px"></i><small>${x.d}</small></span>`).join('')}</div></div>` : '';
+    const sl = RD.scores('l'), sr = RD.scores('r');
     const bub = (href, n, name, p) => `<a class="bub${p >= 100 ? ' full' : ''}${href.slice(1) === last ? ' now' : ''}" style="--p:${p}%" href="${href}" title="${esc(name)}" aria-label="${esc(name)}, ${p >= 100 ? 'đã xong' : p + '%'}">${n}</a>`;
-    const sec = (name, href, items) => {
-      const d = items.filter(x => x[3] >= 100).length;
-      return `<section class="sec"><div><h2><a href="${href}">${name}</a></h2><p><span class="n">${d}</span> <span class="soft">/ ${items.length} bài xong</span></p></div><div class="bubs">${items.map(x => bub(...x)).join('')}</div></section>`;
-    };
-    const days = Array.from({ length: 28 }, (_, i) => { const t = new Date(S.midnight(i - 27) + S.DAY / 2), k = S.dayKey(t); return [t, st.log[k] ? st.log[k].n : 0]; });
-    const mx = Math.max(10, ...days.map(d => d[1])), tot = days.reduce((s, d) => s + d[1], 0);
-    main.innerHTML = `
-    <section class="hero"><div><div><h1>${due ? `Hôm nay ôn ${due} thẻ` : 'Hôm nay học bài mới'}</h1>
-      <p>${esc(facts || 'Tô kín phiếu bên dưới, mỗi ô là một bài. Câu nào sai sẽ tự quay lại phần Ôn tập.')}</p></div>
-      <div class="row">${due ? '<a class="btn pencil" href="#review" data-a="go-review">Ôn ngay</a>' : ''}
-      <a class="btn${due ? '' : ' pencil'}" href="#${L ? last : 'speaking'}">${L ? 'Học tiếp: ' + esc(L.length > 34 ? L.slice(0, 33) + '…' : L) : 'Bắt đầu Speaking'}</a></div></div>${pathPick()}</section>
-    <div class="pad">${RD.html()}${RD.table()}${DY.planHtml()}${DY.lower()}<div class="sheet prog"><header><h3>Phiếu tiến độ</h3><span class="soft small">Ô đen: đã xong. Ô vàng: bài mở gần nhất.</span></header>
-      ${sec('Speaking Part 1', '#speaking-1', D.speaking.part1.map(t => [`#speaking-1-${t.id}`, t.num, t.title, isDone(t.id) ? 100 : 0]))}
-      ${sec('Speaking Part 2, 3', '#speaking-2', D.speaking.part23.map(t => [`#speaking-2-${t.id}`, t.num, cutTitle(t.title), isDone(t.id) ? 100 : 0]))}
+    const sec = (name, href, items) => `<section class="sec"><div><h3><a href="${href}">${name}</a></h3><p><span class="n">${items.filter(x => x[3] >= 100).length}</span> <span class="soft">/ ${items.length} bài xong</span></p></div><div class="bubs">${items.map(x => bub(...x)).join('')}</div></section>`;
+    const days = Array.from({ length: 28 }, (_, i) => { const d = new Date(S.midnight(i - 27) + S.DAY / 2), k = S.dayKey(d); return [d, st.log[k] ? st.log[k].n : 0]; }), mx = Math.max(10, ...days.map(d => d[1])), tot = days.reduce((s, d) => s + d[1], 0), f = d => d.getDate() + '/' + (d.getMonth() + 1);
+    main.innerHTML = `<div class="view wide wrap dboard"><div class="row end"><h1>Dashboard</h1><p class="soft">Còn ${R0.days} ngày tới ngày thi 20/02</p></div>
+      ${more('Nên làm tiếp', next[1], next[2], `<a class="btn pencil" href="${next[0]}">Mở</a>`)}
+      <div class="d2"><section><h2>Đã nhớ</h2><ul class="hbs">${hb('Từ cốt lõi', cOk, core.length, '#vocab')}${hb('Tất cả từ', ok, all, '#vocab')}${hb('Cặp paraphrase', pa.ok, pa.n, '#paraphrase')}${er.n ? hb('Lỗi Writing đã sửa', er.ok, er.n, '#errors') : ''}</ul></section>
+      <section><h2>Lộ trình</h2><p class="dbig"><b>${R0.full}</b> / ${R0.past} ngày đã làm đủ</p><p>${R0.left ? `Hôm nay còn ${R0.left} việc.` : 'Hôm nay đã xong.'} <a href="#home">Mở hôm nay</a></p>${RD.week() ? `<p class="small soft">Lỗi đích tuần này: ${esc(RD.week()[1])}. Writing: ${esc(RD.week()[2])}.</p>` : ''}</section>
+      <section><h2>Lỗi Reading và Listening</h2>${rd.length || ls.length ? `<p class="small soft">Số lỗi theo nguyên nhân, từ tab Error Log.</p><ul class="hbs">${rd.slice(0, 3).map(x => hc('Reading: ' + CAUSE(x.k), x.n, top)).join('')}${ls.slice(0, 3).map(x => hc('Listening: ' + CAUSE(x.k), x.n, top)).join('')}</ul>` : '<p class="soft">Đang đọc Error Log. Nếu đang mất mạng, phần này sẽ hiện khi có mạng lại.</p>'}</section>
+      <section><h2>Chủ đề còn yếu</h2><p class="small soft">Phần trăm từ đã nhớ, thấp nhất đứng trước.</p><ul class="hbs">${topics.map(([x, v]) => hc(x.k, Math.round(v * 100), 100, '%')).join('')}</ul><p><a href="#vocab" data-a="v-stat">Xem mọi chủ đề và nhóm</a></p></section>
+      <section class="wide2"><h2>Điểm đề mới, trên 40</h2>${sl.length || sr.length ? line('Listening', sl) + line('Reading', sr) : `<p class="soft">Chưa có điểm nào. Làm xong một đề mới thì bấm Ghi số để thấy mình lên hay xuống.</p>`}<button type="button" class="btn quiet" data-a="l-num" data-v="${S.dayKey()}">Ghi số hôm nay</button></section></div>
+      ${DY.lower()}
+      <section class="block"><h2>${tot ? `${tot} lượt tập trong 28 ngày qua` : 'Lượt tập trong 28 ngày'}</h2>
+      ${tot ? `<div class="days" role="img" aria-label="Số lượt tập mỗi ngày trong 28 ngày, cao nhất ${Math.max(...days.map(d => d[1]))} lượt">${days.map(([d, n]) => `<i class="${n ? '' : 'z'}" style="height:${n / mx * 100}%" title="${f(d)}: ${n} lượt"></i>`).join('')}</div><p class="row end small soft"><span>${f(days[0][0])}</span><span>Hôm nay</span></p>`
+        : '<p class="soft">Chưa có lượt nào. Mỗi câu viết, bản ghi âm và thẻ ôn được tính là một lượt.</p>'}</section>
+      <section class="block"><div class="row end"><h2>Các bài đã làm</h2><span class="soft small">Ô đậm: đã xong. Ô vàng: bài mở gần nhất.</span></div><div class="prog">
+      ${sec('Speaking Part 1', '#speaking-1', D.speaking.part1.map(x => [`#speaking-1-${x.id}`, x.num, x.title, isDone(x.id) ? 100 : 0]))}
+      ${sec('Speaking Part 2, 3', '#speaking-2', D.speaking.part23.map(x => [`#speaking-2-${x.id}`, x.num, cutTitle(x.title), isDone(x.id) ? 100 : 0]))}
       ${sec('Writing Task 1', '#task1', D.task1.map((e, i) => ['#essay-' + e.id, i + 1, e.title, pct(e)]))}
-      ${sec('Writing Task 2', '#task2', D.task2.essays.map((e, i) => ['#essay-' + e.id, i + 1, e.title, pct(e)]))}
-      <section class="sec"><div><h2><a href="#dashboard">Từ vựng</a></h2><p><span class="n">${num(W.rows.filter(w => w.tick).length)}</span> <span class="soft">/ ${num(W.rows.length)} từ đã nhớ</span></p></div><div class="dhome"><span class="dbar" aria-hidden="true"><i style="width:${W.rows.filter(w => w.tick).length / (W.rows.length || 1) * 100}%"></i></span><a class="btn quiet" href="#dashboard">Mở dashboard</a></div></section>
-    </div>
-    <section class="wrap block"><h2>${tot ? `${tot} lượt tập trong 28 ngày qua` : 'Lượt tập trong 28 ngày'}</h2>
-      ${tot ? `<div class="days" role="img" aria-label="Số lượt tập mỗi ngày trong 28 ngày, cao nhất ${Math.max(...days.map(d => d[1]))} lượt">${days.map(([t, n]) => `<i class="${n ? '' : 'z'}" style="height:${n / mx * 100}%" title="${t.getDate()}/${t.getMonth() + 1}: ${n} lượt"></i>`).join('')}</div><p class="row end small soft"><span>${days[0][0].getDate()}/${days[0][0].getMonth() + 1}</span><span>Hôm nay</span></p>`
-        : '<p class="soft">Chưa có lượt nào. Mỗi câu viết, bản ghi âm và thẻ ôn được tính là một lượt.</p>'}</section></div>`;
+      ${sec('Writing Task 2', '#task2', D.task2.essays.map((e, i) => ['#essay-' + e.id, i + 1, e.title, pct(e)]))}</div></section></div>`;
   }
   /* Hai lối học, dùng chung cho mọi bài */
   const PATHS = [['help', 'Mớm chữ', 'Có trợ giúp từng câu, bớt dần cho đến khi tự viết được.'], ['self', 'Tự làm', 'Chỉ có đề bài. Bạn tự nghĩ, tự làm, rồi nhờ AI chấm.']];
@@ -122,7 +152,7 @@
   function side(kind, sel) {
     const sp = kind[0] === 's', part = sp ? +kind[1] : 0;
     const head = sp ? `<div class="seg">${[1, 2, 3].map(n => `<a href="#speaking-${n}${n > 1 && part > 1 && sel ? '-' + sel : ''}"${n === part ? ' aria-current="true"' : ''}>Part ${n}</a>`).join('')}</div>`
-      : `<div class="row end"><h1>${kind === 'T1' ? 'Task 1' : 'Task 2'}</h1><button class="btn quiet" data-a="ref" type="button">Sổ tay</button></div>`;
+      : `<div class="row nw whead"><div class="seg"><a href="#task1"${kind === 'T1' ? ' aria-current="true"' : ''}>Task 1</a><a href="#task2"${kind === 'T2' ? ' aria-current="true"' : ''}>Task 2</a></div><button class="btn quiet" data-a="ref" type="button">Sổ tay</button></div>`;
     return `<aside class="side"><div class="tools">${head}${sp ? '<div class="row two"><a class="btn pencil" href="#mock">Thi thử</a><a class="btn quiet" href="#drill">Luyện 4/3/2</a></div>' : ''}<input type="search" id="q" placeholder="Tìm bài" aria-label="Tìm bài" value="${esc(F.q)}">
       <div class="seg">${FILT.filter(([k]) => sp || k !== 'fc').map(([k, t]) => `<button type="button" data-a="filter" data-v="${k}" aria-pressed="${F.f === k || (!sp && F.f === 'fc' && k === 'all')}">${t}</button>`).join('')}</div></div>
       <ul class="list" id="list">${rows(kind, sel)}</ul></aside>`;
@@ -533,7 +563,8 @@
     main.innerHTML = `<div class="view wide wrap stack"><h1>${due.length ? `${due.length} thẻ đến hạn` : R ? `Xong ${R.n} thẻ` : all.length ? 'Chưa có thẻ nào đến hạn' : 'Chưa có thẻ ôn'}</h1>
       <p class="soft">${all.length ? `Bạn đang giữ ${all.length} thẻ. Thẻ nhớ tốt sẽ quay lại thưa dần, thẻ quên quay lại sau 10 phút.` : 'Câu viết dưới 85% tự vào đây. Ở Speaking, bấm “Thêm vào ôn tập” để ôn câu trả lời hoặc bộ từ.'}</p>
       <div class="row">${due.length ? `<button class="btn main" type="button" data-a="r-start">Ôn ${Math.min(20, due.length)} thẻ</button>` : ''}<button class="btn" type="button" data-a="r-add">Tạo thẻ riêng</button></div>
-      ${all.length ? `<section class="qa"><h2>Sổ lỗi và thẻ</h2><div class="exam" style="gap:10px"><input type="search" id="rq" placeholder="Tìm thẻ" aria-label="Tìm thẻ" value="${esc(RF.q)}"><select id="rk" aria-label="Loại thẻ">${['all', 'Viết', 'Nói', 'Từ vựng', 'Thẻ riêng'].map(k => `<option value="${k}"${RF.k === k ? ' selected' : ''}>${k === 'all' ? 'Tất cả loại thẻ' : k}</option>`).join('')}</select></div><div id="rlist"></div></section>` : ''}</div>`;
+      <a class="errlink" href="#errors"><b>Sổ lỗi từ Error Log</b><span class="soft">${ER.has() ? `Còn ${ER.left()} lỗi Writing chưa sửa. Che đáp án, viết lại, rồi tick thẳng vào Sheet.` : 'Che đáp án, viết lại câu sai cũ, rồi tick thẳng vào Sheet.'}</span></a>
+      ${all.length ? `<section class="qa"><h2>Các thẻ đang giữ</h2><div class="exam" style="gap:10px"><input type="search" id="rq" placeholder="Tìm thẻ" aria-label="Tìm thẻ" value="${esc(RF.q)}"><select id="rk" aria-label="Loại thẻ">${['all', 'Viết', 'Nói', 'Từ vựng', 'Paraphrase', 'Thẻ riêng'].map(k => `<option value="${k}"${RF.k === k ? ' selected' : ''}>${k === 'all' ? 'Tất cả loại thẻ' : k}</option>`).join('')}</select></div><div id="rlist"></div></section>` : ''}</div>`;
     drawCards();
   }
   function drawCards() {
@@ -565,7 +596,7 @@
   let served = new Set(); // từ đã đưa vào các bộ trước, để bộ sau không lặp lại
   const vState = w => w.tick ? 'tick' : S.inSrs(w.id) ? 'srs' : 'new';
   const vIn = (w, s) => s === 'all' || (s === 'tick' ? !!w.tick : s === 'srs' ? S.inSrs(w.id) : vState(w) === 'new');
-  const vTick = (id, g, w) => { if (g >= 2 && id.slice(0, 2) === 'W:') W.tick(w || W.byId.get(id), 1); }; // Nhớ hoặc Dễ: tick luôn vào Sheet
+  const vTick = (id, g, w) => { if (g >= 2 && id.slice(0, 2) === 'W:') W.tick(w || W.byId.get(id), 1); if (g >= 2 && id.slice(0, 2) === 'P:') PA.grade(id, -1); }; // Nhớ hoặc Dễ: tick luôn vào Sheet
   /* Gõ từ và điền câu: dùng chung cho trang Từ vựng và trang Ôn tập */
   const HOT = { right: 2, form: 1, near: 1, no: 0 };
   function askOf(w) {
@@ -593,9 +624,11 @@
     return W.rows.filter(w => (!VW.topic || w.topic === VW.topic) && (!VW.group || w.group === VW.group) && vIn(w, VW.st) && (!q || (w.en + ' ' + w.vi + ' ' + w.syn).toLowerCase().includes(q)));
   }
   const deck = (q, left, more) => Object.assign({ q, i: 0, open: false, n: 0, done: new Set(), left }, more);
+  /* Từ cốt lõi, một nhóm bài, một chủ đề, hoặc tất cả */
+  const CORE = 'Từ cốt lõi', inL = (w, f, v) => !f || (f === 'core' ? !!w.core : w[f] === v);
   /* Bắt đầu một phần học: từ chưa học trước, rồi từ đang ôn, rồi tất cả */
   function learn(f, v) {
-    const a = W.rows.filter(w => !f || w[f] === v);
+    const a = W.rows.filter(w => inL(w, f, v));
     L = { f, v, kind: a.some(w => vState(w) === 'new') ? 'new' : a.some(w => vState(w) === 'srs') ? 'srs' : 'all' };
     if (f === 'group') { VW.last = v; vSave(); }
     T = null; VW.tab = 'learn'; vDeck();
@@ -603,10 +636,10 @@
   /* Một bộ 10 từ. next: lấy bộ kế tiếp, không lặp từ của bộ trước. Học theo nhóm thì đi theo thứ tự trong Sheet */
   function vDeck(next) {
     if (!next) served = new Set();
-    const all = once(W.rows.filter(w => (!L.f || w[L.f] === L.v) && (L.kind === 'all' || vState(w) === L.kind)));
+    const all = once(W.rows.filter(w => inL(w, L.f, L.v) && (L.kind === 'all' || vState(w) === L.kind)));
     let a = all.filter(w => !served.has(w.id));
     if (!a.length && all.length) { served = new Set(); a = all; }
-    if (L.f !== 'group') a.reverse();
+    if (L.f === 'core') a.sort((x, y) => y.freq - x.freq); else if (L.f !== 'group') a.reverse();
     const q = a.slice(0, SET); q.forEach(w => served.add(w.id));
     K = deck(q, a.length - q.length);
   }
@@ -618,6 +651,27 @@
     const gone = o.i < now.length && !now[o.i];
     K = Object.assign({}, o, { q: now.filter(Boolean), i: now.slice(0, o.i).filter(Boolean).length });
     if (gone) { K.open = false; clearAsk(K); }
+  }
+  /* Bộ từ và bài test đang làm dở đi theo tài khoản: bản ghi draft.deck. Vẽ xong màn hình nào thì lưu chỗ đó, máy kia nhận rồi mở đúng chỗ này. */
+  let deckT = 0, deckS = '';
+  const deckNow = () => T && T.end || !L && !T || K && K.pick ? { off: 1 } : {
+    L, K: K && { q: K.q.map(w => w.id), i: K.i, n: K.n, done: Array.from(K.done), left: K.left }, served: Array.from(served),
+    T: T && { name: T.name, group: T.group, mini: T.mini, i: T.i, qs: T.qs.map(q => ({ w: q.w.id, kind: q.kind, opts: q.opts && q.opts.map(o => o.id), text: q.text, pick: q.pick })) } };
+  function deckKeep() {
+    const o = deckNow(), s = JSON.stringify(o); if (s === deckS || (o.off && (!st.draft.deck || st.draft.deck.off || K && K.pick))) return;
+    deckS = s; S.put('draft', 'deck', o); deckT = st.draft.deck.t;
+  }
+  /* Nhận chỗ học của máy kia. Trả về true nếu màn hình cần vẽ lại */
+  function deckAdopt() {
+    const r = st.draft.deck; if (!r || r.t === deckT) return false; deckT = r.t;
+    const was = JSON.stringify(deckNow()), at = id => (r.L && r.L.f === 'group' && W.rows.find(w => w.id === id && w.group === r.L.v)) || W.byId.get(id);
+    if (r.off) { if (!L && !T || T && T.end) return false; L = K = T = null; deckS = JSON.stringify(deckNow()); return true; }
+    L = r.L; served = new Set(r.served || []); VW.tab = 'learn';
+    const q = r.K ? r.K.q.map(at) : []; K = r.K ? deck(q.filter(Boolean), r.K.left, { i: Math.min(r.K.i, q.filter(Boolean).length), n: r.K.n, done: new Set(r.K.done) }) : null;
+    const qs = r.T ? r.T.qs.map(x => { const w = at(x.w), g = w && x.kind === 'gap' ? WD.gap(w) : null; return w && Object.assign({ w, kind: x.kind === 'gap' && !g ? 'type' : x.kind, text: x.text || '', pick: x.pick || '', res: '' }, x.opts ? { opts: x.opts.map(at).filter(Boolean) } : {}, g ? { need: g.word, before: g.before, after: g.after, vi: g.vi } : {}); }).filter(Boolean) : [];
+    T = qs.length ? { name: r.T.name, group: r.T.group, mini: r.T.mini, qs, i: Math.min(r.T.i, qs.length - 1), msg: '', end: false } : null;
+    if (L && K && !K.q.length) L = K = null;
+    deckS = JSON.stringify(deckNow()); return deckS !== was;
   }
   const uniq = a => Array.from(new Set(a)).filter(Boolean);
   const ST = [['new', 'Chưa học'], ['srs', 'Đang ôn'], ['tick', 'Đã nhớ (tick trong Sheet)'], ['all', 'Tất cả']];
@@ -658,6 +712,7 @@
     S.tick(of); drawNav(); testView();
   }
   function testView() {
+    deckKeep();
     if (T.end) { testResult(); return; }
     const q = T.qs[T.i], w = q.w, last = T.i === T.qs.length - 1;
     const form = `<form class="tform" data-test><input type="text" id="tans" lang="en" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="${q.kind === 'gap' ? 'Từ còn thiếu trong câu' : 'Gõ từ tiếng Anh'}" placeholder="${q.kind === 'gap' ? 'Điền từ còn thiếu' : 'Gõ từ tiếng Anh'}" value="${esc(q.text)}"><button class="btn main">${last ? 'Nộp bài' : 'Câu tiếp'}</button></form><p class="small" id="tmsg" role="status">${esc(T.msg)}</p>`;
@@ -692,8 +747,11 @@
       ${part('Từ sai', T.qs.filter(q => q.res !== 'right'))}${part('Từ đúng', T.qs.filter(q => q.res === 'right'))}</div>`;
     $('h1').focus({ preventScroll: true });
   }
+  let PX = false; // đang ở phần Paraphrase
+  const vKind = () => `<div class="seg kind" role="group" aria-label="Học gì"><a href="#vocab"${PX ? '' : ' aria-current="true"'}>Từ</a><a href="#paraphrase"${PX ? ' aria-current="true"' : ''}>Paraphrase</a></div>`;
   function vocab() {
     if (T) { testView(); return; }
+    if (PX) { if (PA.on) PA.play(); else { main.innerHTML = `<div class="view wide wrap vv"><div class="row end"><h1>Từ vựng</h1>${vKind()}</div>${PA.home()}</div>`; } return; }
     if (L && !K) vDeck();
     const list = VW.tab === 'list', dash = VW.tab === 'dash', play = VW.tab === 'learn' && !!L, more = $('.vmore'), wasOpen = more && more.open;
     const topics = uniq(W.rows.map(w => w.topic)).sort((a, b) => a.localeCompare(b)), groups = uniq(W.rows.filter(w => !VW.topic || w.topic === VW.topic).map(w => w.group)).reverse();
@@ -707,13 +765,13 @@
           <button class="btn quiet" type="button" data-a="v-sync">Cập nhật từ Sheet</button><a class="btn quiet" href="${W.url}" target="_blank" rel="noopener">Mở Sheet</a>${W.canBridge() ? `<button class="btn quiet" type="button" data-a="v-link">${W.bridged ? 'Đồng bộ các máy' : 'Nối để đồng bộ'}</button>` : ''}
           ${play ? '<p class="small soft vkeys"><b>Phím tắt</b><br>Phím cách: lật thẻ<br>1, 2, 3, 4: Quên, Khó, Nhớ, Dễ<br>← →: thẻ trước, bỏ qua</p>' : ''}</div></details>`;
     main.innerHTML = play ? `<div class="view wide wrap vv"><div class="vbar"><button class="btn quiet" type="button" data-a="v-exit">← Thoát</button><h1 class="vname">${esc(L.v || (K.pick ? 'Từ đã chọn' : 'Từ mới'))}</h1>${menu}</div><div id="flip"></div></div>`
-      : `<div class="view wide wrap vv"><h1 class="sr">Từ vựng</h1>
-      <div class="vbar"><div class="seg" role="group" aria-label="Phần của trang">${[['learn', 'Học'], ['list', 'Danh sách'], ['dash', 'Dashboard']].map(([k, t]) => `<button type="button" data-a="v-tab" data-v="${k}" aria-pressed="${VW.tab === k}">${t}</button>`).join('')}</div>
+      : `<div class="view wide wrap vv"><div class="row end"><h1>Từ vựng</h1>${vKind()}</div>
+      <div class="vbar"><div class="seg" role="group" aria-label="Phần của trang">${[['learn', 'Học'], ['list', 'Danh sách'], ['dash', 'Thống kê']].map(([k, t]) => `<button type="button" data-a="v-tab" data-v="${k}" aria-pressed="${VW.tab === k}">${t}</button>`).join('')}</div>
         ${list ? `<button class="btn quiet vfb" type="button" data-a="v-filt" aria-expanded="${VW.filt}" aria-controls="vfilt"><span>Bộ lọc<i>: ${esc(now)}</i></span></button>` : ''}${menu}</div>
       ${dash ? dashHtml() : list ? `<div class="vset" id="vfilt"${VW.filt ? '' : ' hidden'}>${sel('topic', 'Chủ đề', [['', 'Tất cả chủ đề']].concat(topics.map(t => [t, t])))}${sel('group', 'Nhóm bài', [['', 'Tất cả nhóm']].concat(groups.map(t => [t, t])))}${sel('st', 'Hiện từ nào', ST)}${sel('order', 'Thứ tự', [['new', 'Mới thêm trước'], ['old', 'Theo Sheet']])}</div>
       <input type="search" id="vq" placeholder="Tìm từ hoặc nghĩa" aria-label="Tìm từ hoặc nghĩa" value="${esc(VW.q)}"><div id="vlist"></div>` : startHtml()}</div>`;
     if (!play && VW.tab === 'learn') gList();
-    vInfo(); vCard(); vList();
+    vInfo(); vCard(); vList(); if (!L) deckKeep();
   }
   /* ---------- Màn hình chọn bài: gợi ý, rồi danh sách nhóm ---------- */
   const GF = { q: '', all: false };
@@ -725,7 +783,8 @@
   function startHtml() {
     const G = vGroups(), on = G.find(x => x.k === VW.last && x.left) || G.find(x => x.left && x.left < x.n), due = dueWords().length, fresh = G.find(x => x.left === x.n && x !== on), full = G.find(x => !x.left && !score(x.k));
     const c = (a, v, t, name, d) => `<button type="button" class="sug" data-a="${a}" data-v="${esc(v)}"><small>${t}</small><b>${esc(name)}</b><span>${d}</span></button>`;
-    const all = [on && c('v-learn', on.k, 'Học tiếp', on.k, `Còn ${on.left} / ${on.n} từ chưa học`), due && c('v-due', '', 'Ôn lại', `${due} từ đến hạn`, `Ôn ${Math.min(20, due)} từ chờ lâu nhất`), fresh && c('v-learn', fresh.k, 'Nhóm mới', fresh.k, `${fresh.n} từ`), full && c('t-group', full.k, 'Test cả nhóm', full.k, `Đã học hết ${full.n} từ, chưa test`)].filter(Boolean).slice(0, 3);
+    const left = W.core().filter(x => !x.tick && !S.inSrs(x.w.id)).length;
+    const all = [left && c('v-core', '', 'Nên học trước', CORE, `Còn ${left} từ mà bài mẫu Writing và Speaking dùng nhiều`), on && c('v-learn', on.k, 'Học tiếp', on.k, `Còn ${on.left} / ${on.n} từ chưa học`), due && c('v-due', '', 'Ôn lại', `${due} từ đến hạn`, `Ôn ${Math.min(20, due)} từ chờ lâu nhất`), fresh && c('v-learn', fresh.k, 'Nhóm mới', fresh.k, `${fresh.n} từ`), full && c('t-group', full.k, 'Test cả nhóm', full.k, `Đã học hết ${full.n} từ, chưa test`)].filter(Boolean).slice(0, 3);
     return `<div class="vstart"><section><h2>Gợi ý hôm nay</h2><div class="sugs">${all.join('')}</div></section>
       <section><h2>Chọn nhóm</h2><p class="small soft">Học 10 từ thì test một lần. Học hết nhóm thì test cả nhóm.</p><input type="search" id="gq" placeholder="Tìm nhóm" aria-label="Tìm nhóm" value="${esc(GF.q)}"><div id="glist"></div></section></div>`;
   }
@@ -760,11 +819,12 @@
   function vInfo() {
     const e = $('#vinfo'); if (!e) return;
     const when = new Date(W.at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    e.textContent = `${W.rows.length.toLocaleString('vi-VN')} từ, lấy từ Sheet lúc ${when}. ` + ({ loading: 'Đang lấy bản mới…', connect: 'Muốn tự cập nhật, hãy bật kết nối Google Sheets trong claude.ai rồi mở lại trang.', denied: 'Bạn chưa cho phép trang đọc Google Sheets, nên đang dùng bản đã lưu.', error: 'Chưa lấy được bản mới, đang dùng bản đã lưu.' }[W.state] || '') + ({ saving: ' Đang tick vào Sheet…', ok: ` Đã ghi vào Sheet: ${W.word}.`, gone: ` Không thấy từ "${W.word}" trong Sheet nên chưa tick.`, connect: ` ${W.waiting} từ chờ ghi vào Sheet, vì máy này chưa nối. Bấm Nối để đồng bộ.`, denied: ` ${W.waiting} từ chờ ghi vào Sheet, vì trang chưa được phép sửa Sheet.`, error: ` ${W.waiting} từ chưa ghi được vào Sheet, trang sẽ thử lại.` }[W.ticking] || '');
+    e.textContent = `${W.rows.length.toLocaleString('vi-VN')} từ, lấy từ Sheet lúc ${when}. ` + ({ loading: 'Đang lấy bản mới…', error: 'Chưa lấy được bản mới, đang dùng bản đã lưu.' }[W.state] || '') + ({ saving: ' Đang tick vào Sheet…', ok: ` Đã ghi vào Sheet: ${W.word}.`, gone: ` Không thấy từ "${W.word}" trong Sheet nên chưa tick.`, connect: ` ${W.waiting} thay đổi chờ ghi vào Sheet, vì máy này chưa nối. Bấm Nối để đồng bộ.`, denied: ` ${W.waiting} thay đổi chờ ghi vào Sheet, vì trang chưa được phép sửa Sheet.`, old: ' Script trong Sheet là bản cũ nên câu, điểm và dấu Paraphrase đang chờ ghi.', error: ` ${W.waiting} thay đổi chưa ghi được vào Sheet, trang sẽ thử lại.` }[W.ticking] || '');
     const b = $('[data-a=v-sync]'); if (b) b.disabled = W.state === 'loading';
-    const n = $('#vwait'); n.hidden = !W.waiting; n.textContent = W.waiting; n.setAttribute('aria-label', `${W.waiting} từ chờ ghi vào Sheet`);
+    const n = $('#vwait'); n.hidden = !W.waiting; n.textContent = W.waiting; n.setAttribute('aria-label', `${W.waiting} thay đổi chờ ghi vào Sheet`);
   }
   function vCard() {
+    deckKeep();
     const box = $('#flip'); if (!box) return;
     if (K.i >= K.q.length) {
       const d = once(K.q).filter(w => K.done.has(w.id)).length;
@@ -778,9 +838,17 @@
         <div class="vtools">${en || K.open ? tool('say', 'Nghe từ', ` data-say="${esc(w.en)}"`) : ''}${K.open && w.ex ? tool('say', 'Nghe câu', ` data-say="${esc(w.ex)}"`) : ''}${K.open ? tool('v-flip', ask ? 'Làm lại' : 'Lật lại') + tool('v-tick', w.tick ? 'Đã nhớ ✓' : 'Tick đã nhớ', ` aria-pressed="${!!w.tick}"`) : ''}</div>${tool('v-go', 'Bỏ qua →', ' data-v="1"')}</div>
       <div class="flip${ask ? ' quiz' : ''}${K.open ? ' on' : ''}">${ask ? `<div class="f1 askcard"${K.open ? ' inert' : ''}>${ask.html}${askForm(ask, K)}</div>` : `<button type="button" class="f1" data-a="v-flip"${K.open ? ' tabindex="-1" aria-hidden="true"' : ''}>${en ? word : mean}${L.f === 'group' ? '' : `<span class="soft small">${esc(w.group)}</span>`}</button>`}
       <div class="f2"${K.open ? '' : ' inert'}${ask ? '' : ' data-a="v-flip"'}><div>${ask ? resLine(ask, K) : ''}${en ? mean + word : word + mean}</div>${w.syn || w.ex || w.ex2 ? `<div>${w.syn ? `<p><b>Đồng nghĩa:</b> ${esc(w.syn)}</p>` : ''}${w.ex ? `<p lang="en">${esc(w.ex)}</p>${w.exVi ? `<p class="soft">${esc(w.exVi)}</p>` : ''}` : ''}${w.ex2 ? `<p lang="en">${esc(w.ex2)}</p>` : ''}</div>` : ''}</div></div>
-      ${K.open ? `<div class="grade">${['Quên', 'Khó', 'Nhớ', 'Dễ'].map((t, g) => `<button class="btn${ask && K.hot === g ? ' hot' : ''}" type="button" data-a="v-rate" data-v="${g}">${t}<small>${planTxt(S.plan(s, g))}</small></button>`).join('')}</div>` : ask ? '' : '<button class="btn main vshow" type="button" data-a="v-flip">Lật thẻ</button>'}`;
+      ${K.open ? `<div class="grade">${['Quên', 'Khó', 'Nhớ', 'Dễ'].map((t, g) => `<button class="btn${ask && K.hot === g ? ' hot' : ''}" type="button" data-a="v-rate" data-v="${g}">${t}<small>${planTxt(S.plan(s, g))}</small></button>`).join('')}</div>` + useBox(w) : ask ? '' : '<button class="btn main vshow" type="button" data-a="v-flip">Lật thẻ</button>'}`;
     const t = $('#vans'); if (t) t.oninput = () => { K.text = t.value; };
+    const u = $('#utext'); if (u) u.oninput = () => { K.use.text = u.value; };
   }
+  /* Tự đặt câu: bước chuyển từ nhận ra sang dùng được. Câu lưu vào cột My own sentence của Sheet. */
+  function useBox(w) {
+    if (!K.use || K.use.id !== w.id) K.use = { id: w.id, text: w.mine || '' };
+    return `<section class="use"><label class="f"><span>Câu của bạn với <span lang="en">${esc(WD.target(w.en))}</span> (không bắt buộc)</span><textarea id="utext" rows="2" lang="en" autocomplete="off" spellcheck="false" maxlength="400" placeholder="Một câu thật về bạn">${esc(K.use.text)}</textarea></label>
+      <div class="row"><button type="button" class="btn quiet" data-a="u-save">${w.mine && w.mine === K.use.text.trim() ? 'Đã lưu' : 'Lưu câu'}</button><button type="button" class="btn quiet" data-a="u-ai">Chép để nhờ AI sửa</button></div></section>`;
+  }
+  function uKeep(w, text, quiet) { text = String(text || '').replace(/\s+/g, ' ').trim(); if (S.words(text) < 3) { if (!quiet) toast('Hãy viết cả câu trước.'); return false; } if (text !== w.mine) { W.mine(w, text); toast('Đã lưu câu của bạn.'); } return true; }
   function vFlipTo() { K.open = !K.open; if (!K.open) clearAsk(K); vCard(); const c = $('.flip'); c.classList.toggle('on', !K.open); void c.offsetWidth; c.classList.toggle('on', K.open); const f = K.open ? $('.grade .hot') || $('[data-a=v-rate][data-v="2"]') : $('#vans') || $('.f1'); if (f) f.focus({ preventScroll: true }); }
   function vList() {
     const box = $('#vlist'); if (!box) return; const a = vMatch(true); if (VW.order === 'new') a.reverse();
@@ -789,11 +857,11 @@
   function vSave() { S.setOpt('vw', { topic: VW.topic, group: VW.group, st: VW.st, dir: VW.dir, order: VW.order, mode: VW.mode, last: VW.last }); }
   const vFocus = () => { const f = $('#vans') || $('.f1'); if (f) f.focus({ preventScroll: true }); };
   const vMove = d => { K.i = Math.max(0, Math.min(K.q.length, K.i + d)); if (K.pick && K.i >= K.q.length) { L = K = null; VW.tab = 'list'; V.stop(); vocab(); return; } K.open = false; clearAsk(K); V.stop(); vCard(); const f = $('#vans') || $('.f1'); if (f) f.focus({ preventScroll: true }); };
-  W.onTick(s => { vInfo(); if (s === 'denied' || s === 'error' || s === 'gone') toast(s === 'gone' ? 'Từ này không còn trong Sheet.' : 'Chưa tick được vào Sheet. Web vẫn nhớ và sẽ thử lại.'); });
+  W.onTick(s => { vInfo(); if (s === 'gone') toast('Một dòng không còn trong Sheet nên chưa ghi được.'); else if (s === 'old') toast('Script trong Sheet cần bản mới để ghi câu, điểm và dấu Paraphrase. App vẫn nhớ.'); if (s === 'ok' && route.tab === 'home' && $('#rmsg')) $('#rmsg').innerHTML = RD.note(); });
   W.onChange((s, added) => {
     if (s !== 'ok') { vInfo(); return; }
     vRenew();
-    if (route.tab === 'vocab' && !T) { const q = document.activeElement && document.activeElement.id; vocab(); const e = q === 'vq' || q === 'vans' || q === 'gq' ? $('#' + q) : null; if (e) { e.focus({ preventScroll: true }); e.setSelectionRange(e.value.length, e.value.length); } }
+    if (route.tab === 'vocab' && !T && !PX) { const q = document.activeElement && document.activeElement.id; vocab(); const e = q === 'vq' || q === 'vans' || q === 'gq' ? $('#' + q) : null; if (e) { e.focus({ preventScroll: true }); e.setSelectionRange(e.value.length, e.value.length); } }
     if (added) toast(`Đã thêm ${added} từ mới từ Sheet.`); drawNav();
   });
 
@@ -824,7 +892,7 @@
       : `<div class="stack"><p>Đăng nhập để điện thoại và máy tính có cùng tiến độ: lịch ôn, điểm test, kế hoạch, bài viết và kết nối với Sheet.</p><div class="row"><button class="btn main" type="button" data-a="acc-in" disabled>Đăng nhập bằng Google</button></div><p id="accst" role="status">Đang chuẩn bị…</p></div>`);
     if (!u) AC.load().then(() => { const b = $('[data-a=acc-in]'); if (b) { b.disabled = false; $('#accst').textContent = ''; } }, () => { const e = $('#accst'); if (e) e.textContent = 'Chưa tải được phần đăng nhập. Kiểm tra mạng rồi mở lại khung này.'; });
   }
-  AC.onStatus(() => { accDraw(); syncDraw(); });
+  AC.onStatus(s => { accDraw(); syncDraw(); if (route.tab === 'home' && (s === 'out') !== !!$('.tip') && !dlg.open && !typing()) home(); });
   AC.askMerge(mail => Promise.resolve(confirm(`Máy này đang có tiến độ của một tài khoản khác. Gộp tiến độ đó vào ${mail}?`)));
   const syncTxt = () => AC.user ? SYNC3[AC.status] || '' : W.canBridge() ? SYNC2[SY.status] : SYNC[S.cloud.status];
   const syncDraw = () => { const e = $('#sync'); if (e) e.textContent = syncTxt(); };
@@ -939,8 +1007,12 @@
     'v-show': () => { const { x, draw } = askNow(); x.res = null; x.hot = 0; if (x === R) R.open = true; draw(); },
     gloss: b => glossAt(b), 'gloss-x': () => glossOff(true),
     'v-go': b => vMove(+b.dataset.v),
-    'v-rate': b => { const w = K.q[K.i], g = +b.dataset.v; DY.did('word'); S.rate(w.id, g); vTick(w.id, g, w); S.tick(); K.n++; K.done.add(w.id); if (g === 0) K.q.push(w); drawNav(); vMove(1); vInfo(); },
+    'v-rate': b => { const w = K.q[K.i], g = +b.dataset.v, u = K.use; if (u && u.id === w.id && u.text.trim() && u.text.trim() !== w.mine) uKeep(w, u.text, true); DY.did('word'); S.rate(w.id, g); vTick(w.id, g, w); S.tick(); K.n++; K.done.add(w.id); if (g === 0) K.q.push(w); drawNav(); vMove(1); vInfo(); },
     'v-tick': b => { const w = K.q[K.i]; W.tick(w, !w.tick); b.setAttribute('aria-pressed', !!w.tick); b.textContent = w.tick ? 'Đã nhớ ✓' : 'Tick đã nhớ'; },
+    'u-save': b => { const w = K.q[K.i]; if (uKeep(w, K.use.text)) b.textContent = 'Đã lưu'; },
+    'u-ai': () => { const w = K.q[K.i], x = K.use.text.trim(); if (S.words(x) < 3) { toast('Hãy viết cả câu trước.'); $('#utext').focus(); return; } copy(`Tôi đang học từ "${w.en}" (${w.vi}) cho IELTS. Câu của tôi: "${x}". Hãy cho biết câu có đúng ngữ pháp và dùng từ đúng nghĩa không, sửa lại nếu cần, rồi giải thích ngắn bằng tiếng Việt.`); },
+    'v-core': () => { learn('core', CORE); vocab(); scrollTo(0, 0); vFocus(); },
+    'v-stat': () => { L = K = T = null; VW.tab = 'dash'; },
     'v-again': () => { T = null; vDeck(true); vocab(); scrollTo(0, 0); vFocus(); },
     'v-pick': b => { L = { f: '', v: '', kind: 'all' }; K = deck([W.byId.get(b.dataset.v)], 0, { pick: true, open: VW.mode === 'flip' }); VW.tab = 'learn'; vocab(); scrollTo(0, 0); const f = $('#vans') || $('[data-a=v-rate][data-v="2"]'); if (f) f.focus({ preventScroll: true }); },
     't-group': b => testStart(ofGroup(b.dataset.v), 'nhóm ' + b.dataset.v, b.dataset.v),
@@ -968,26 +1040,27 @@
     export: () => saveFile('ielts-studio-' + S.dayKey() + '.json', new Blob([S.exportData()], { type: 'application/json' }))
   };
   const OR = window.Oral({ $, $$, esc, mmss, main, toast, runAI, feedback, cutTitle, did: k => DY.did(k) });
-  const DY = window.Daily({ esc, essays, sets: SETS, flat, lvl, need: NEED, dueCards, isDone, cutTitle, hash, vnum, toast });
-  const RD = window.Road({ esc, cue: DY.cue });
-  const synced = ch => { if (route.tab !== 'home' || !$('#rmsg')) return; if (ch) { const y = scrollY; home(); scrollTo(0, y); } else $('#rmsg').innerHTML = RD.note(); drawNav(); };
+  const DY = window.Daily({ esc, essays, sets: SETS, flat, lvl, need: NEED, dueCards, isDone, cutTitle, hash, vnum, toast, words: () => perDay() });
+  const PA = window.Para({ esc, main, planTxt, toast, drawNav: () => drawNav(), redraw: () => { if (route.tab === 'vocab' && PX) vocab(); else if (route.tab === 'dash') dash(); } });
+  const RD = window.Road({ esc, cue: DY.cue, warm: DY.warm, toast });
+  const ER = window.Errs({ esc, main, redraw: () => { if (location.hash === '#errors') ER.view(); else if (route.tab === 'dash') { const y = scrollY; dash(); scrollTo(0, y); } else if (route.tab === 'review' && !(R && R.q.length)) review(); } });
+  const synced = ch => { if (ch && route.tab === 'dash') { const y = scrollY; dash(); scrollTo(0, y); } if (route.tab !== 'home' || !$('#rmsg')) return; if (ch) { const y = scrollY; home(); scrollTo(0, y); } else $('#rmsg').innerHTML = RD.note(); drawNav(); };
   let roadT = 0; // vừa tick thì chờ một chút rồi ghi vào Sheet một lần
   const roadPush = () => { clearTimeout(roadT); roadT = setTimeout(() => { roadT = 0; RD.sync(true, synced); }, 1200); };
   const road = (b, q) => { const y = scrollY; RD.A[b.dataset.a](b); home(); drawNav(); scrollTo(0, y); const f = $(q); if (f) f.focus({ preventScroll: true }); };
-  Object.assign(A, OR.A, DY.A, {
-    'l-tick': b => { road(b, `[data-a=l-tick][data-v="${b.dataset.v}"]`); roadPush(); },
-    'l-cell': b => { road(b, `[data-a=l-cell][data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); roadPush(); },
-    'l-week': b => road(b, `[data-a=l-week][data-v="${b.dataset.v}"]`),
+  Object.assign(A, OR.A, DY.A, ER.A, PA.A, {
+    'l-num': b => open('Ghi số', RD.numForm(b.dataset.v)),
+    'l-tick': b => { const q = `[data-a=l-tick][data-v="${b.dataset.v}"]`; road(b, q); const x = $(q); if (x && x.getAttribute('aria-pressed') === 'true') x.classList.add('pop'); roadPush(); },
     'l-sync': () => { $('#rmsg').textContent = 'Đang khớp với Sheet…'; RD.sync(true, synced); },
     'l-ver': b => road(b, `[data-a=l-ver][data-v="${b.dataset.v}"]`),
-    'l-day': b => road(b, `[data-a=l-day][aria-label="${b.getAttribute('aria-label') || 'Ngày sau'}"]`),
+    'l-day': b => { const c = b.classList.contains('day') ? `.day[data-v="${b.dataset.v}"]` : `[data-a=l-day][aria-label="${b.getAttribute('aria-label') || 'Ngày sau'}"]`; road(b, c); if (innerWidth < 960 && b.classList.contains('day')) $('.plan').scrollIntoView(); },
     'p-tick': b => { const v = b.dataset.v, y = scrollY; DY.A['p-tick'](b); home(); scrollTo(0, y); $(`[data-a=p-tick][data-v="${v}"]`).focus({ preventScroll: true }); },
     'p-srs': b => { DY.A['p-srs'](b); drawNav(); },
     /* Mở đúng bài và đúng bước mà kế hoạch đã chọn */
     'p-go': b => {
-      const s = DY.step(+b.dataset.v), k = s.k;
+      const s = DY.step(b.dataset.v === 'f' ? 'f' : +b.dataset.v), k = s.k;
       if (k === 'card') { R = { q: dueCards().slice(0, DY.left(s)), n: 0, res: null, open: false }; location.hash = '#review'; }
-      else if (k === 'word' || k === 'word2') { learn('', ''); location.hash = '#vocab'; }
+      else if (k === 'word' || k === 'word2') { if (!(L && K && K.i < K.q.length && !K.pick) && !T) { if (W.rows.some(w => w.core && vState(w) === 'new')) learn('core', CORE); else learn('', ''); } VW.tab = 'learn'; location.hash = '#vocab'; }
       else if (k === 'drill') location.hash = '#drill-' + s.id;
       else if (k === 'rec') { S.setOpt('path', s.i > 0 ? 'help' : 'self'); location.hash = '#speaking-1-' + s.id; }
       else { const m = { outline: 'o', fill: 'b', write: '1' }[k]; S.setOpt('path', 'help'); if (m !== 'o') S.setOpt('step', m); P = {}; openEssay(essays.get(s.id)); P.mode = m; location.hash = '#essay-' + s.id; }
@@ -1004,6 +1077,7 @@
       if (r === 'empty') say('Hãy gõ từ, hoặc bấm Không nhớ.'); else if (r === 'syn') say('Đúng nghĩa rồi, nhưng câu này cần một từ khác.'); else testGo(1);
       return;
     }
+    if (e.target.matches('[data-para]')) return;
     if (e.target.matches('[data-ask]')) { e.preventDefault(); const { w, x, draw } = askNow(); if (checkAsk(askOf(w), x)) { if (x === R) R.open = true; draw(); } return; }
     e.preventDefault();
     if (e.target.id === 'linkSheet') {
@@ -1014,6 +1088,7 @@
       });
       return;
     }
+    if (e.target.id === 'numForm') { if (RD.saveNum(e.target)) { dlg.close(); toast('Đã lưu. App đang ghi vào Sheet.'); drawNav(); roadPush(); if (route.tab === 'home') home(); else if (route.tab === 'dash') dash(); } return; }
     if (e.target.id !== 'addCard') return;
     const front = $('#cf').value.trim(), back = $('#cb').value.trim(); if (!front || !back) return;
     S.enroll('X:' + hash(front + back), { c: { front, back, note: $('#cn').value.trim() } }); dlg.close(); toast('Đã lưu thẻ.'); drawNav(); if (route.tab === 'review') review();
@@ -1045,8 +1120,8 @@
       if (a) { e.preventDefault(); A[a](); }
       if (e.target.closest('.gap')) { e.preventDefault(); const all = $$('.gap input'), n = all.slice(all.indexOf(e.target) + 1).find(i => !i.value); if (n) n.focus(); else A.gcheck(); }
     }
-    if (route.tab === 'vocab' && T && !T.end && !dlg.open && !e.target.closest('input') && /^[1-4]$/.test(e.key)) { const b = $$('[data-a=t-pick]')[e.key - 1]; if (b) b.click(); return; }
-    if (route.tab === 'vocab' && !T && VW.tab === 'learn' && L && K && K.i < K.q.length && !dlg.open && !e.target.closest('input,select')) {
+    if (route.tab === 'vocab' && !PX && T && !T.end && !dlg.open && !e.target.closest('input') && /^[1-4]$/.test(e.key)) { const b = $$('[data-a=t-pick]')[e.key - 1]; if (b) b.click(); return; }
+    if (route.tab === 'vocab' && !PX && !T && VW.tab === 'learn' && L && K && K.i < K.q.length && !dlg.open && !e.target.closest('input,select,textarea')) {
       if (K.open && /^[1-4]$/.test(e.key)) $$('[data-a=v-rate]')[e.key - 1].click();
       else if (e.key === 'ArrowRight') vMove(1); else if (e.key === 'ArrowLeft' && K.i) vMove(-1);
       else if (e.key === ' ' && !e.target.closest('button,a')) { e.preventDefault(); A['v-flip'](); }
@@ -1071,27 +1146,46 @@
     else if (h === 'task1' || h === 'task2') { route = { tab: h, id: '' }; layout(h === 'task1' ? 'T1' : 'T2', '', `<h1>Chọn một đề</h1><p class="soft">${h === 'task1' ? '83 đề biểu đồ, bảng, bản đồ và quy trình.' : `${D.task2.essays.filter(e => !e.lite).length} đề có bài mẫu và ${D.task2.essays.filter(e => e.lite).length} đề chỉ có dàn ý.`} Đọc câu tiếng Việt, viết lại bằng tiếng Anh, rồi so từng từ.</p>`); }
     else if (h === 'mock') { route = { tab: 'speaking', id: '' }; OR.home(); }
     else if ((m = /^drill-(p2-(?:\d+|bonus))$/.exec(h)) && p2.has(m[1])) { route = { tab: 'speaking', id: '' }; OR.drill(m[1]); }
-    else if (h === 'vocab' || h === 'dashboard') { if (h === 'dashboard') VW.tab = 'dash'; route = { tab: 'vocab', id: '' }; vocab(); W.refresh(); }
+    else if (h === 'vocab' || h === 'paraphrase') { PX = h === 'paraphrase'; route = { tab: 'vocab', id: '' }; vocab(); if (PX) PA.load(); else W.refresh(); }
+    else if (h === 'dashboard' || h === 'progress') { route = { tab: 'dash', id: '' }; dash(); ER.load(); PA.load(); RD.sync(false, synced); }
+    else if (h === 'errors') { route = { tab: 'review', id: '' }; ER.view(); ER.load(); }
     else if (h === 'review') { route = { tab: 'review', id: '' }; review(); }
     else { route = { tab: 'home', id: '' }; home(); }
-    if (['home', 'review', 'vocab'].includes(route.tab)) delete main.dataset.kind;
+    if (route.tab === 'task1' || route.tab === 'task2') { if (st.set.wt !== route.tab) S.setOpt('wt', route.tab); }
+    if (['home', 'review', 'vocab', 'dash'].includes(route.tab)) delete main.dataset.kind;
     document.body.classList.toggle('inroom', !!$('.room')); drawNav();
     if (pair && W.canBridge()) A['v-link'](null, pair);
   }
   let ready = false;
   let galY = 0; // quay lại lưới Task 1 thì về đúng chỗ đang xem
   addEventListener('scroll', () => { if ($('.gal')) galY = scrollY; }, { passive: true });
-  addEventListener('hashchange', () => { const y = galY; go(); scrollTo(0, $('.gal') ? y : 0); });
-  go(); ready = true;
+  /* Chuyển trang: đi tới thì trượt từ phải, về mục đứng trước thì trượt từ trái */
+  const ORDER = ['home', 'vocab', 'speaking', 'task1', 'task2', 'review', 'dash'], rank = r => ORDER.indexOf(r.tab) * 2 + (r.id ? 1 : 0);
+  function slide(back) { main.classList.remove('in', 'back'); void main.offsetWidth; main.classList.add(back ? 'back' : 'in'); setTimeout(() => main.classList.remove('in', 'back'), 300); }
+  addEventListener('hashchange', () => { const y = galY, was = rank(route); go(); scrollTo(0, $('.gal') ? y : 0); if (!$('.room')) slide(rank(route) < was); });
+  deckAdopt(); S.seed(); drawNav(); go(); ready = true;
 
   AI.start(() => {});
-  /* Máy khác vừa gửi tiến độ: chỉ vẽ lại trang chủ và trang chọn nhóm, không đụng vào bài đang làm */
-  let tickT = 0; // tick của máy kia nằm trong Sheet: lấy lại nhiều nhất mỗi phút một lần
-  const tickPull = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; W.stale(); if (route.tab === 'vocab') W.refresh(); }, Math.max(0, 60000 - (Date.now() - W.checked))); };
-  const fresh = () => {
-    tickPull(); drawNav(); RD.sync(false, synced); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
-    if (route.tab === 'home') { home(); scrollTo(0, y); } else if (route.tab === 'vocab' && !L && !T) { vocab(); scrollTo(0, y); }
-  };
+  /* Máy khác vừa gửi tiến độ: nhận dấu tick, cài đặt và chỗ đang học. Bạn đang gõ dở hay đang mở đáp án thì không vẽ lại. */
+  const typing = () => $('input:focus,textarea:focus');
+  function fresh() {
+    const y = scrollY, free = !dlg.open && !typing(), w = W.overlay(), busy = typing() && typing().value || K && K.open || K && K.text;
+    Object.assign(VW, st.set.vw); RD.sync(false, synced);
+    const dk = route.tab === 'vocab' && !PX && busy ? false : deckAdopt(), pd = route.tab === 'vocab' && PX && PA.busy ? false : PA.adopt();
+    drawNav(); main.classList.add('still'); setTimeout(() => main.classList.remove('still'), 60);
+    if (free && route.tab === 'home') home();
+    else if (free && route.tab === 'dash') dash();
+    else if (route.tab === 'vocab' && !PX && !T && dk || free && route.tab === 'vocab' && (PX ? pd || !PA.on : dk || w && !L && !T || !L && !T)) vocab();
+    else if (route.tab === 'vocab') vInfo();
+    else if (free && location.hash === '#errors') { if (!ER.busy) ER.view(); }
+    else if (free && route.tab === 'review' && !(R && R.q.length)) review();
+    else { /* bài viết đang mở ở cả hai máy: lấy bản vừa gõ ở máy kia */
+      const e = route.id && essays.get(route.id), x = $('#xtext'), d = e && st.draft[dkey(e)];
+      if (x && d && !X.run && !dT && document.activeElement !== x && (d.text || '') !== x.value) { x.value = d.text || ''; x.dispatchEvent(new Event('input')); clearTimeout(dT); dT = 0; }
+      return;
+    }
+    scrollTo(0, y);
+  }
   SY.onChange(fresh); AC.onChange(fresh);
   SY.run(); accDraw(); AC.start();
   S.cloud.start(() => { if (ready && !$('textarea') && !V.live && !OR.on) go(); else drawNav(); }).then(() => RD.sync(false, synced));

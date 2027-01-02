@@ -1,9 +1,10 @@
-/* Lộ trình tới ngày thi 20/02/2027. Bản gốc là tab "Lộ trình 20-02" trong Google Sheet từ vựng (cùng file với trang Vocabulary).
-   Đổi việc trong Sheet thì sửa DAYS ở đây. Dấu đã làm lưu trong st.draft['road:<ngày>'].a; .b là dấu trong Sheet ở lần đọc gần nhất.
-   Khối có a khác b là dấu chưa ghi vào Sheet. Chỉ máy đã nối với script của chủ Sheet mới đọc và ghi dấu. */
+/* Lộ trình tới ngày thi, nối hai chiều với tab "Lộ trình 20-02" của Google Sheet.
+   DAYS là bản kèm theo để app chạy khi chưa có mạng; đọc được Sheet thì việc chính, bản và bổ trợ lấy theo Sheet.
+   Mỗi dấu tick là một bản ghi st.draft['rt:<ngày>:<khối>'] = { on, b }: on là dấu trong app, b là dấu trong Sheet ở lần đọc gần nhất.
+   Khác nhau nghĩa là chưa ghi sang Sheet. Tách từng dấu để hai máy tick hai việc cùng lúc thì không mất dấu nào. */
 (function () {
   'use strict';
-  const SHEET = 'https://docs.google.com/spreadsheets/d/1rrLrlA6cF7ywkVlq57KMfdeZlzwkgsOteFTSptsZBxU/edit?gid=3001#gid=3001', START = '2026-12-30', EXAM = '2027-02-20';
+  const SH = window.Sheet, SHEET = SH.url(3001), LIVE = 'ielts_road_live', NUMS = 'ielts_road_nums', START = '2026-12-30', EXAM = '2027-02-20';
   /* Mỗi ngày: việc chính | bản | bổ trợ */
   const DAYS = `Kiểm tra đăng ký thi 20/02. Chẩn đoán: ghi âm 1 Part 2 và 5 câu Part 3, viết 1 Task 2 trong 40 phút|3 giờ|
 Reading Passage 3. Đóng 10 lỗi ghi sai ô|3 giờ|Chính tả
@@ -88,14 +89,19 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
   };
   const TIRED = { A: 'Đóng 3 lỗi.', C: 'Nói 1 đề Part 2 hai lần, có ghi âm.' };
 
-  window.Road = function ({ esc, cue }) {
+  window.Road = function ({ esc, cue, warm, toast }) {
     const S = window.Store, W = window.Vocab, st = S.st, noon = k => new Date(k + 'T12:00');
     const gap = (a, b) => Math.round((noon(b) - noon(a)) / S.DAY), add = (k, n) => S.dayKey(new Date(+noon(k) + n * S.DAY));
     const dm = k => k.slice(8) + '/' + k.slice(5, 7), WD = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
     const low = t => t.charAt(0).toLowerCase() + t.slice(1);
     let view = null; // null: hôm nay
-    const at = k => DAYS[gap(START, k)] || null;
-    const rec = k => st.draft['road:' + k] || {};
+    let live = {}; try { live = JSON.parse(localStorage.getItem(LIVE) || '{}') || {}; } catch (e) { /* dùng bản kèm theo */ }
+    const at = k => { const d = DAYS[gap(START, k)]; return d ? live[k] && d[1] !== 'Thi' && live[k][0] ? live[k] : d : null; };
+    const KS = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const old = k => st.draft['road:' + k] || {}; // bản cũ gộp cả ngày; giờ chỉ còn giữ v (thời lượng đã chọn)
+    const one = (k, id) => { const r = st.draft[`rt:${k}:${id}`]; if (r) return r; const o = old(k); return { on: o.a && o.a[id] ? 1 : 0, b: o.b && o.b[id] ? 1 : 0 }; };
+    const setOne = (k, id, on, b) => { const r = one(k, id); if (!!r.on === !!on && !!r.b === !!b && st.draft[`rt:${k}:${id}`]) return; S.put('draft', `rt:${k}:${id}`, { on: on ? 1 : 0, b: b ? 1 : 0 }); };
+    const rec = k => { const a = {}, b = {}; KS.forEach(id => { const r = one(k, id); a[id] = r.on; b[id] = r.b; }); return { v: old(k).v, a, b }; };
     const week = k => WEEKS.findIndex(w => k <= w[0]);
     /* Bản đang dùng và các khối cần làm; số khối tối thiểu theo đúng cách tính % của Sheet */
     function info(k) {
@@ -106,94 +112,116 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
       return { d, v, cut, ids: ids.split(''), a, n, need, left: Math.max(0, need - n) };
     }
     const left = () => { const x = info(S.dayKey()); return x ? x.left : 0; };
-    function row(k, x, id) {
-      const b = BL[id], w = WEEKS[week(k)], on = !!x.a[id], short = x.v === '30 phút';
-      let t = b[0], what = short && TIRED[id] || b[3], done = short ? '' : b[4], min = x.v === '3 giờ' ? b[1] : x.v === '90 phút' ? b[2] : 0, go = '';
-      if (id === 'D') { what = x.d[0]; if (x.v === 'Mock') done = 'Làm đủ phần, ghi lại điểm và lỗi.'; if (x.v === '60 phút') done = ''; go = /MOCK/.test(what) ? ['#mock', 'Thi thử Speaking'] : /Speaking 2 đề|đề Part 2/.test(what) ? ['#speaking-2', 'Mở Part 2'] : /Task 2/.test(what) ? ['#task2', 'Mở Task 2'] : /Task 1/.test(what) ? ['#task1', 'Mở Task 1'] : ''; }
-      if (id === 'A' && !short) what += ` Lỗi đích: ${w[1].charAt(0).toLowerCase() + w[1].slice(1)}.`;
-      if (id === 'C') go = ['#speaking-2-' + cue(), 'Mở đề Part 2'];
-      if (id === 'C' && x.v !== '3 giờ' && !short) what = what.replace(/\d+ phút (?=Part)/g, '');
-      if (id === 'E') go = [SHEET, 'Mở Sheet'];
-      if (id === 'F') { const f = EXTRA[x.d[2]]; t += ': ' + f[0]; what = f[1] + (w[3][x.d[2]] ? ' Tuần này: ' + w[3][x.d[2]] : ''); }
-      return `<li class="${on ? 'ok' : ''}"><button type="button" class="ptick" data-a="l-tick" data-v="${id}" aria-pressed="${on}" aria-label="Đánh dấu xong: ${esc(t)}">${on ? '✓' : ''}</button>
-        <div><b>${esc(t)}</b><p>${esc(what)}</p>${done ? `<p class="small soft">Xong khi: ${esc(done.charAt(0).toLowerCase() + done.slice(1))}</p>` : ''}</div>
-        <span class="pmin">${min ? min + ' phút' : ''}</span>${go ? `<a class="btn quiet" href="${go[0]}"${id === 'E' ? ' target="_blank" rel="noopener"' : ''}>${go[1]}</a>` : '<span></span>'}</li>`;
+    /* Việc của một khối: [tên, việc cần làm, xong khi, phút, [link, chữ trên nút]] */
+    function job(k, x, id) {
+      const b = BL[id], w = WEEKS[week(k)], short = x.v === '30 phút';
+      let t = b[0], what = short && TIRED[id] || b[3], done = short ? '' : b[4], min = x.v === '3 giờ' ? b[1] : x.v === '90 phút' ? b[2] : 0, go = null;
+      if (id === 'D') { what = x.d[0]; if (x.v === 'Mock') done = 'Làm đủ phần, ghi lại điểm và lỗi.'; if (x.v === '60 phút') done = ''; go = /MOCK/i.test(what) ? ['#mock', 'Thi thử Speaking'] : /Speaking 2 đề|đề Part 2/.test(what) ? ['#speaking-2', 'Mở Part 2'] : /Task 2/.test(what) ? ['#task2', 'Mở Task 2'] : /Task 1/.test(what) ? ['#task1', 'Mở Task 1'] : null; }
+      if (id === 'A') { if (!short) what += ` Lỗi đích: ${low(w[1])}.`; go = ['#errors', 'Mở sổ lỗi']; }
+      if (id === 'C') { go = ['#speaking-2-' + cue(), 'Mở đề Part 2']; if (x.v !== '3 giờ' && !short) what = what.replace(/\d+ phút (?=Part)/g, ''); }
+      if (id === 'F') { const f = EXTRA[x.d[2]] || [x.d[2], '']; t += ': ' + f[0]; what = f[1] + (w[3][x.d[2]] ? ' Tuần này: ' + w[3][x.d[2]] : ''); }
+      if (id === 'E') { what = 'Điền số của hôm nay, viết việc đầu tiên của ngày mai.'; done = ''; }
+      return { t, what, done, min, go };
     }
+    const li = (on, tick, label, title, what, done, min, act) => `<li class="${on ? 'ok' : ''}"><button type="button" class="ptick" ${tick} aria-pressed="${on}" aria-label="Đánh dấu xong: ${esc(label)}">${on ? '✓' : ''}</button>
+      <div><div class="jt"><b>${esc(title)}</b>${min ? `<span class="pmin">${min} phút</span>` : ''}</div><p>${esc(what)}</p>${done && !on ? `<p class="small soft">Xong khi: ${esc(low(done))}</p>` : ''}</div>${act || ''}</li>`;
+    function row(k, x, id, first) {
+      const j = job(k, x, id), on = !!x.a[id], cls = first ? 'main' : 'quiet';
+      const act = id === 'E' ? `<button type="button" class="btn ${cls}" data-a="l-num" data-v="${k}">Ghi số</button>` : j.go ? `<a class="btn ${cls}" href="${j.go[0]}">${j.go[1]}</a>` : '';
+      return li(on, `data-a="l-tick" data-v="${id}"`, j.t, j.t, j.what, j.done, j.min, act);
+    }
+    /* Một danh sách duy nhất cho hôm nay: khởi động trong app (thẻ đến hạn, từ cốt lõi), rồi các khối của lộ trình */
     function html() {
-      const now = S.dayKey(), k = view || now, d = at(k); if (!at(now) || !d) return '';
-      const x = info(k), today = k === now, days = gap(now, EXAM), y = add(now, -1), yx = info(y), nx = at(add(k, 1)), w = WEEKS[week(k)];
-      const nav = (to, t, l) => `<button type="button" class="btn quiet" data-a="l-day" data-v="${to}"${at(to) ? '' : ' disabled'} aria-label="${l}">${t}</button>`;
-      const miss = today && yx && yx.left ? `<p class="rnote">Hôm qua (${dm(y)}) còn ${yx.left} khối chưa đánh dấu. <button type="button" class="btn quiet" data-a="l-day" data-v="${y}">Xem hôm qua</button></p>` : '';
-      const vers = x && ['3 giờ', '90 phút'].includes(x.d[1]) ? `<div class="row"><span class="small">Hôm đó học bản nào?</span><div class="seg">${(x.d[1] === '3 giờ' ? ['3 giờ', '90 phút', '30 phút'] : ['90 phút', '30 phút']).map(v => `<button type="button" data-a="l-ver" data-v="${v}" aria-pressed="${x.v === v}">${v}</button>`).join('')}</div></div>`.replace('Hôm đó', today ? 'Hôm nay' : 'Ngày này') : '';
-      return `<section class="sheet dplan road" aria-labelledby="rdT"><header><h2 id="rdT">${today ? 'Lộ trình hôm nay' : 'Lộ trình ngày ' + dm(k)}</h2><span class="soft small">${days ? `Còn ${days} ngày đến ngày thi 20/02/2027` : 'Hôm nay là ngày thi'}</span></header>
-        <div class="rhead"><div class="row end"><p><b>${WD[noon(k).getDay()]}, ${dm(k)}</b>, tuần ${week(k) + 1}</p><div class="row">${nav(add(k, -1), '←', 'Ngày trước')}${today ? '' : nav(now, 'Hôm nay', 'Về hôm nay')}${nav(add(k, 1), '→', 'Ngày sau')}</div></div>
-          <p class="rmain">${esc(d[0])}</p>
-          ${x ? `<p>${x.left ? `Đã xong ${x.n} khối, còn ${x.left} khối.` : 'Đã xong lộ trình ngày này.'}</p><p class="small soft">Lỗi đích tuần này. Listening và Reading: ${esc(low(w[1]))}. Writing: ${esc(low(w[2]))}.</p>${vers}${x.cut && x.v === '90 phút' ? '<p class="small">Bản 90 phút dời việc chính sang cuối tuần.</p>' : ''}` : '<p>Chúc bạn làm bài bình tĩnh.</p>'}${miss}</div>
-        ${x ? `<ol>${x.ids.map(id => row(k, x, id)).join('')}</ol>` : ''}
-        ${nx ? `<p class="rnext"><b>${today ? 'Ngày mai' : dm(add(k, 1))}:</b> ${esc(nx[0])} <span class="soft">(${esc(nx[1])})</span></p>` : ''}</section>`;
+      const now = S.dayKey(), k = view || now, d = at(k), today = k === now;
+      const wu = today ? warm() : [], W1 = wu.map(s => [s.ok, () => li(s.ok, `data-a="p-tick" data-v="${s.i}"`, s.t, s.t, s.d, '', s.min, `<button type="button" class="btn ${s.first ? 'main' : 'quiet'}" data-a="p-go" data-v="${s.i}">${s.ok ? 'Làm thêm' : s.n ? 'Làm tiếp' : 'Bắt đầu'}</button>`)]);
+      const nextW = wu.findIndex(s => !s.ok); if (nextW >= 0) wu[nextW].first = true;
+      if (!d) return `<section class="plan"><header><h1>Hôm nay</h1></header><ol>${W1.map(x => x[1]()).join('')}</ol></section>`;
+      const x = info(k), nx = at(add(k, 1)), y = add(now, -1), yx = info(y);
+      const nav = (to, t, l) => `<button type="button" class="btn quiet sq" data-a="l-day" data-v="${to}"${at(to) ? '' : ' disabled'} aria-label="${l}">${t}</button>`;
+      const pick = x && ['3 giờ', '90 phút'].includes(x.d[1]) ? `<div class="seg ver" role="group" aria-label="Thời gian học">${(x.d[1] === '3 giờ' ? ['3 giờ', '90 phút', '30 phút'] : ['90 phút', '30 phút']).map(v => `<button type="button" data-a="l-ver" data-v="${v}" aria-pressed="${x.v === v}">${v}</button>`).join('')}</div>` : x ? `<span class="soft">Bản ${esc(x.v)}</span>` : '';
+      const first = x && nextW < 0 ? x.ids.find(i => !x.a[i]) : '', all = (x ? x.ids.length : 0) + wu.length, did = (x ? x.n : 0) + wu.filter(s => s.ok).length;
+      return `<section class="plan" aria-labelledby="rdT"><header><div><p class="soft">${WD[noon(k).getDay()]}, ${dm(k)}${today ? '' : ' (đang xem ngày khác)'}</p><h1 id="rdT">${esc(d[0])}</h1></div>
+        <div class="row">${pick}<span class="row nw">${nav(add(k, -1), '‹', 'Ngày trước')}${today ? '' : nav(now, 'Hôm nay', 'Về hôm nay')}${nav(add(k, 1), '›', 'Ngày sau')}</span></div>
+        ${x ? `<div class="pg"><div class="bar"><i style="width:${Math.round(did / all * 100)}%"></i></div><span>Xong ${did} / ${all} việc</span></div>` : ''}${x && x.cut && x.v === '90 phút' ? '<p class="small">Bản 90 phút dời việc chính sang cuối tuần.</p>' : ''}</header>
+        ${x ? `<ol>${W1.map(f => f[1]()).join('')}${x.ids.map(id => row(k, x, id, id === first)).join('')}</ol>` : '<p class="pad1">Chúc bạn làm bài bình tĩnh.</p>'}
+        ${today && yx && yx.left ? `<p class="rnote">Hôm qua còn ${yx.left} khối chưa đánh dấu. <button type="button" class="btn quiet" data-a="l-day" data-v="${y}">Xem hôm qua</button></p>` : ''}
+        ${nx ? `<p class="rnote soft">${today ? 'Ngày mai' : dm(add(k, 1))}: ${esc(nx[0])}</p>` : ''}</section>`;
     }
-    /* ---------- Bảng tiến độ cả lộ trình ---------- */
-    const KS = ['A', 'B', 'C', 'D', 'E', 'F'], open = {};
+
+    /* ---------- Đường tới ngày thi: mỗi ô một ngày ---------- */
     let msg = '';
     const all = DAYS.map((_, i) => add(START, i));
     const canF = k => !!at(k)[2]; // ngày không có bổ trợ thì Sheet không có ô F
-    const waiting = () => all.flatMap(k => { const r = rec(k), a = r.a || {}, b = r.b || {}; return KS.filter(x => !!a[x] !== !!b[x] && (x !== 'F' || canF(k))).map(x => ({ d: k, c: x, v: !!a[x] })); });
-    const note = () => { if (!W.planOn) return 'Nối với Google Sheet thì dấu tick ở hai bên tự khớp nhau.'; const n = waiting().length; return esc(msg || 'Chưa đọc dấu tick từ Sheet.') + (n ? ` Còn ${n} dấu chưa ghi vào Sheet.` : ''); };
-    function table() {
-      const now = S.dayKey(); if (!at(now)) return '';
-      const past = all.filter(k => k <= now).map(info).filter(Boolean), full = past.filter(x => !x.left).length;
-      const pc = l => l.length ? Math.round(l.reduce((s, x) => s + Math.min(1, x.n / x.need), 0) / l.length * 100) : 0;
-      const line = k => {
-        const x = info(k), d = at(k), fut = k > now; if (!x) return `<tr><th scope="row"><span>${WD[noon(k).getDay()]}</span> ${dm(k)}</th><td colspan="7"><b>Ngày thi</b></td></tr>`;
-        return `<tr class="${k === now ? 'now' : ''}${fut ? ' fut' : ''}"><th scope="row"><span>${WD[noon(k).getDay()]}</span> ${dm(k)}</th>${KS.map(id => x.ids.includes(id) || x.a[id] ? `<td><button type="button" class="ptick" data-a="l-cell" data-k="${k}" data-v="${id}" aria-pressed="${!!x.a[id]}"${fut ? ' disabled' : ''} aria-label="${BL[id][0]}, ngày ${dm(k)}">${x.a[id] ? '✓' : ''}</button></td>` : '<td class="soft">–</td>').join('')}<td class="pc">${fut ? '' : Math.round(Math.min(1, x.n / x.need) * 100) + '%'}</td><td class="job soft small">${esc(d[0])}</td></tr>`;
-      };
-      const weeks = WEEKS.map((w, i) => {
-        const ks = all.filter(k => week(k) === i), p = ks.filter(k => k <= now).map(info).filter(Boolean), on = open[i] === undefined ? i === week(now) : open[i];
-        return `<div class="rwk"><button type="button" class="rwb" data-a="l-week" data-v="${i}" aria-expanded="${on}"><b>Tuần ${i + 1}</b><span class="soft small">${dm(ks[0])} – ${dm(ks[ks.length - 1])}</span><span class="rpc">${p.length ? pc(p) + '%' : 'Chưa tới'}</span></button>${on ? `<table><thead><tr><th scope="col">Ngày</th>${KS.map(id => `<th scope="col"><abbr title="${BL[id][0]}">${id}</abbr><span>${BL[id][0]}</span></th>`).join('')}<th scope="col">Xong</th><th scope="col" class="job">Việc chính</th></tr></thead><tbody>${ks.map(line).join('')}</tbody></table>` : ''}</div>`;
-      }).join('');
-      return `<section class="sheet dplan road rtab" aria-labelledby="rtT"><header><h2 id="rtT">Bảng tiến độ</h2><span class="soft small">Đã xong ${full} / ${past.length} ngày tới hôm nay, trung bình ${pc(past)}%</span></header>
-        <div class="rhead"><div class="bar"><i style="width:${pc(past)}%"></i></div><p class="small rkey">${KS.map(id => `<b>${id}</b> ${BL[id][0]}`).join(' · ')}</p>
-        <div class="row end"><p class="small soft" id="rmsg">${note()}</p><div class="row">${W.planOn ? '<button type="button" class="btn quiet" data-a="l-sync">Khớp với Sheet</button>' : '<button type="button" class="btn quiet" data-a="v-link">Nối Sheet</button>'}<a class="btn quiet" href="${SHEET}" target="_blank" rel="noopener">Mở Sheet</a></div></div></div>${weeks}</section>`;
+    const waiting = () => all.flatMap(k => { const r = rec(k); return KS.filter(id => !!r.a[id] !== !!r.b[id] && (id !== 'F' || canF(k))).map(id => ({ d: k, c: id, v: !!r.a[id] })); });
+    const note = () => { if (!W.planOn) return 'Chưa nối Sheet. Đăng nhập đúng tài khoản thì app tự nối.'; const n = waiting().length; return esc(msg || 'Đang đọc Sheet.') + (n ? ` Còn ${n} dấu chưa ghi vào Sheet.` : ''); };
+    const pc = x => Math.min(1, x.n / x.need);
+    function path() {
+      const now = S.dayKey(), days = Math.max(0, gap(now, EXAM)), cur = view || now; if (!at(now)) return '';
+      const past = all.filter(k => k <= now).map(info).filter(Boolean), lead = (noon(START).getDay() + 6) % 7, w = WEEKS[week(now)];
+      const cells = all.map(k => { const x = info(k), p = x ? pc(x) : 0, mock = x && x.v === 'Mock';
+        return `<button type="button" class="day${k < now ? ' past' : ''}${k === now ? ' now' : ''}${k === cur ? ' cur' : ''}${!x ? ' exam' : ''}${p >= 1 ? ' full' : ''}" style="--p:${Math.round(p * 100)}%" data-a="l-day" data-v="${k}" title="${dm(k)}: ${esc(at(k)[0])}" aria-label="${dm(k)}, ${x ? `xong ${Math.round(p * 100)}%` : 'ngày thi'}${mock ? ', thi thử' : ''}"${k === cur ? ' aria-current="date"' : ''}>${!x ? 'Thi' : mock ? 'M' : +k.slice(8)}</button>`; }).join('');
+      return `<section class="path" aria-labelledby="ptT"><div class="left"><b>${days}</b><h2 id="ptT">ngày tới ngày thi 20/02</h2></div>
+        <div class="cal" role="group" aria-label="Các ngày trong lộ trình">${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(t => `<span>${t}</span>`).join('')}${'<i></i>'.repeat(lead)}${cells}</div>
+        <p class="small soft">Ô đậm dần theo phần đã làm. M là ngày thi thử.</p>
+        <p>Đã xong đủ <b>${past.filter(x => !x.left).length} / ${past.length}</b> ngày, trung bình ${past.length ? Math.round(past.reduce((s, x) => s + pc(x), 0) / past.length * 100) : 0}%.</p>
+        <p class="small"><b>Lỗi đích tuần này.</b> Listening và Reading: ${esc(low(w[1]))}. Writing: ${esc(low(w[2]))}.</p>
+        <p class="small soft" id="rmsg" role="status">${note()}</p><div class="row"><button type="button" class="btn quiet" data-a="l-sync">Đồng bộ</button><a class="btn quiet" href="${SHEET}" target="_blank" rel="noopener">Mở Sheet</a></div></section>`;
     }
 
-    /* ---------- Khớp dấu tick với Sheet ---------- */
-    let busy = false, again = false, last = 0;
+    /* ---------- Khớp với Sheet ---------- */
+    let busy = false, again = false, last = 0, read = 0, nums = {}, numAt = 0;
     /* Khối nào app chưa đổi từ lần đọc trước thì theo Sheet; khối app đã đổi thì giữ dấu của app */
-    function merge(rows) {
-      let ch = 0, seen = 0;
-      rows.forEach(r => {
-        const k = r[0]; if (!at(k)) return; seen++;
-        const o = rec(k), a = Object.assign({}, o.a), b = Object.assign({}, o.b);
-        KS.forEach((id, i) => { if (r[i + 1] === null) return; const s = r[i + 1] ? 1 : 0; if (!!a[id] === !!b[id]) a[id] = s; b[id] = s; });
-        const diff = (x, y) => KS.some(id => !!x[id] !== !!(y || {})[id]);
-        if (diff(a, o.a)) ch++;
-        if (diff(a, o.a) || diff(b, o.b)) S.put('draft', 'road:' + k, Object.assign({}, o, { a, b }));
-      });
-      if (!seen) throw Object.assign(new Error('columns'), { code: 'columns' });
+    function merge(rows, viaLink) {
+      let ch = 0;
+      rows.forEach(r => { const k = r[0]; if (DAYS[gap(START, k)]) KS.forEach((id, i) => {
+        if (r[i + 1] === null) return; const s = r[i + 1] ? 1 : 0, o = one(k, id); if (viaLink && Date.now() - (o.t || 0) < 120000) return; // vừa đổi: bản đọc bằng link có thể còn cũ
+        const on = !!o.on === !!o.b ? s : o.on;
+        if (!!on !== !!o.on) ch++; if (!!on !== !!o.on || s !== (o.b ? 1 : 0)) setOne(k, id, on, s);
+      }); });
+      return ch;
+    }
+    async function pull() { // việc chính, bản, bổ trợ và các số: đọc bằng link, không cần nối script
+      const p = await W.planRead(); nums = p.nums; numAt = read = Date.now(); let ch = merge(p.rows, true);
+      const lv = {}; Object.keys(p.days).forEach(k => { if (DAYS[gap(START, k)]) lv[k] = p.days[k]; });
+      if (JSON.stringify(lv) !== JSON.stringify(live)) { live = lv; ch++; }
+      try { localStorage.setItem(LIVE, JSON.stringify(lv)); localStorage.setItem(NUMS, JSON.stringify({ at: numAt, nums })); } catch (e) { /* hết chỗ lưu */ }
       return ch;
     }
     async function sync(force, done) {
-      if (!W.planOn || !at(S.dayKey())) return;
       if (busy) { if (force) again = true; return; }
-      const list = waiting();
+      const list = W.planOn ? waiting() : [];
       if (!force && Date.now() - last < (list.length ? 60000 : 300000)) return;
       busy = true; last = Date.now(); let ch = 0;
       try {
-        const r = await W.plan(list); ch = merge(r.rows);
-        const t = new Date(); msg = r.old ? 'Đã lấy dấu từ Sheet. Muốn ghi dấu từ app qua Sheet thì script trong Sheet cần cập nhật.' : `Đã khớp với Sheet lúc ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}.`;
+        if (W.planOn && list.length) ch += merge((await W.plan(list)).rows);
+        if (!list.length || Date.now() - read > 300000) ch += await pull();
+        const t = new Date(); msg = `Khớp với Sheet lúc ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}.`;
       } catch (e) {
         const c = String((e && e.code) || '');
-        msg = c === 'denied' ? 'Khóa không còn đúng. Hãy nối lại Sheet.' : c === 'columns' ? 'Tab Lộ trình 20-02 đã đổi cấu trúc nên chưa khớp được.' : 'Chưa kết nối được với Sheet. App sẽ tự thử lại.';
+        msg = c === 'denied' ? 'Khóa không còn đúng. Hãy nối lại Sheet.' : c === 'columns' ? 'Tab Lộ trình 20-02 đã đổi cấu trúc nên chưa khớp được.' : c === 'request' ? 'Script trong Sheet là bản cũ nên chưa ghi được dấu.' : 'Chưa kết nối được với Sheet. App sẽ tự thử lại.';
       } finally { busy = false; done(ch); if (again) { again = false; sync(true, done); } }
     }
-    const put = (r) => { const k = view || S.dayKey(); S.put('draft', 'road:' + k, Object.assign({}, rec(k), r)); };
+
+    /* ---------- Ghi số ---------- */
+    const NUM = [['err', 'Số lỗi đã đóng', 99], ['l', 'Listening đề mới, trên 40', 40], ['r', 'Reading đề mới, trên 40', 40], ['p2', 'Nói Part 2 được bao nhiêu giây', 600], ['p3', 'Hiểu mấy câu Part 3, trên 5', 5], ['note', 'Việc đầu tiên của ngày mai, ghi chú', 0]];
+    try { const c = JSON.parse(localStorage.getItem(NUMS) || 'null'); if (c) { nums = c.nums; numAt = c.at; } } catch (e) { /* đọc lại từ Sheet */ }
+    const num = (k, f) => { const v = SH.val('num', k + '-' + f, numAt); return v === undefined ? (nums[k] && nums[k][f]) || '' : String(v); };
+    const scores = f => all.map(k => [k, num(k, f)]).filter(x => x[1] !== '' && !isNaN(+x[1])).map(([k, v]) => ({ k, d: dm(k), v: +v }));
+    const numForm = k => `<form id="numForm" data-k="${k}" class="stack"><p class="soft">Số được lưu ngay, rồi app ghi vào dòng ${dm(k)} của tab Lộ trình 20-02. Ô nào không có thì để trống.</p><div class="exam" style="gap:14px">${NUM.slice(0, 5).map(([f, t, max]) => `<label class="f">${t}<input type="text" inputmode="decimal" name="${f}" data-max="${max}" value="${esc(num(k, f))}"></label>`).join('')}</div>
+      <label class="f">${NUM[5][1]}<input type="text" name="note" maxlength="300" value="${esc(num(k, 'note'))}"></label><p class="small verdict" id="numMsg" role="status"></p><button class="btn main">Lưu</button></form>`;
+    function saveNum(f) {
+      const k = f.dataset.k, out = [];
+      for (const [id, t, max] of NUM) { const s = f.elements[id].value.trim().replace(',', id === 'note' ? ',' : '.'); if (max && s && (!/^\d+(\.\d+)?$/.test(s) || +s > max)) { f.querySelector('#numMsg').textContent = `“${t}” cần là số từ 0 đến ${max}.`; f.elements[id].focus(); return false; } out.push([id, max && s ? +s : s]); }
+      out.forEach(([id, v]) => { if (String(v) !== num(k, id)) SH.put('num', k + '-' + id, v, { d: k, f: id }); });
+      const o = one(k, 'E'); setOne(k, 'E', 1, o.b); return true;
+    }
+    /* Ô một ngày và số ngày, cho trang Dashboard */
+    const stats = () => { const now = S.dayKey(), past = all.filter(k => k <= now).map(info).filter(Boolean); return { days: Math.max(0, gap(now, EXAM)), full: past.filter(x => !x.left).length, past: past.length, left: left() }; };
     const A = {
-      'l-tick': b => { const k = view || S.dayKey(), a = Object.assign({}, rec(k).a); a[b.dataset.v] = a[b.dataset.v] ? 0 : 1; put({ a }); },
-      'l-cell': b => { const k = b.dataset.k, a = Object.assign({}, rec(k).a); a[b.dataset.v] = a[b.dataset.v] ? 0 : 1; S.put('draft', 'road:' + k, Object.assign({}, rec(k), { a })); },
-      'l-week': b => { open[b.dataset.v] = b.getAttribute('aria-expanded') !== 'true'; },
-      'l-ver': b => put({ v: b.dataset.v }),
+      'l-tick': b => { const k = view || S.dayKey(), o = one(k, b.dataset.v); setOne(k, b.dataset.v, !o.on, o.b); },
+      'l-ver': b => { const k = view || S.dayKey(); S.put('draft', 'road:' + k, Object.assign({}, old(k), { v: b.dataset.v })); },
       'l-day': b => { view = b.dataset.v === S.dayKey() ? null : b.dataset.v; }
     };
-    return { html, table, note, sync, left, get waiting() { return W.planOn ? waiting().length : 0; }, A, reset: () => { view = null; } };
+    return { html, path, note, sync, left, A, numForm, saveNum, scores, stats, week: () => WEEKS[week(S.dayKey())], get waiting() { return W.planOn ? waiting().length : 0; }, days: () => Math.max(1, gap(S.dayKey(), EXAM)), reset: () => { view = null; } };
   };
 })();

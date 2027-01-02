@@ -1,8 +1,8 @@
-/* Trang Hôm nay: kế hoạch 15 phút, tiêu chí thấp nhất, lỗi theo nhóm.
+/* Phần khởi động mỗi ngày, tiêu chí thấp nhất, lỗi theo nhóm.
    Mọi số lấy từ các lần AI chấm đã lưu trong st.draft; bài nào chấm lại thì chỉ tính lần mới nhất. */
 (function () {
   'use strict';
-  window.Daily = function ({ esc, essays, sets, flat, lvl, need, dueCards, isDone, cutTitle, hash, vnum, toast }) {
+  window.Daily = function ({ esc, essays, sets, flat, lvl, need, dueCards, isDone, cutTitle, hash, vnum, toast, words }) {
     const S = window.Store, st = S.st, SP = window.DATA.speaking, RECENT = 5;
     const CR = {
       W: ['Task Achievement / Task Response', 'Coherence and Cohesion', 'Lexical Resource', 'Grammatical Range and Accuracy'],
@@ -41,42 +41,35 @@
       const x = { drill: () => ({ k: 'drill', need: 3, min: 9, id: cue() }), rec: () => ({ k: 'rec', need: 3, min: 8, id: topic1() }), outline: () => ({ k: 'outline', need: 1, min: 8, id: essayFor(T, 'o') }), fill: () => ({ k: 'fill', need: 6, min: 8, id: essayFor(T, 'b') }), write: () => ({ k: 'write', need: 4, min: 8, id: essayFor(T, '1') }) }[step]();
       return Object.assign(x, { n: 0, why, i: w ? w.i : -1 });
     }
+    /* Khởi động trong app: thẻ đến hạn và từ cốt lõi. Phần còn lại của ngày nằm ở lộ trình. */
     function plan() {
       const day = S.dayKey(), p = st.draft.daily;
-      if (p && p.day === day) return p;
-      const due = dueCards().length, f = focus(), end = 11 - f.min;
-      return { day, steps: due ? [{ k: 'card', need: Math.min(12, due), min: 4, n: 0 }, f, { k: 'word', need: end > 2 ? 8 : 5, min: end, n: 0 }]
-        : [{ k: 'word', need: 10, min: 4, n: 0 }, f, f.k === 'rec' ? { k: 'word2', need: 8, min: end, n: 0 } : { k: 'rec', need: 1, min: end, n: 0, id: topic1() }] };
+      if (p && p.day === day && p.v === 2) return p;
+      const due = dueCards().length, w = words();
+      return { day, v: 2, steps: [].concat(due ? [{ k: 'card', need: Math.min(12, due), min: 4, n: 0 }] : [], w ? [{ k: 'word', need: w, min: Math.max(3, Math.round(w * .8)), n: 0 }] : []) };
     }
     const ok = s => s.done || s.n >= s.need;
-    const save = p => S.put('draft', 'daily', { day: p.day, steps: p.steps });
+    const save = p => S.put('draft', 'daily', { day: p.day, v: 2, steps: p.steps });
     const copy = p => JSON.parse(JSON.stringify(p));
     /* Gọi trước khi thẻ được chấm, để kế hoạch được chốt theo số thẻ lúc bắt đầu */
     function did(kind) {
       const p = copy(plan()), s = p.steps.find(x => !ok(x) && x.k.replace('word2', 'word') === kind); if (!s) return;
       s.n++; save(p);
-      if (ok(s)) toast(p.steps.every(ok) ? 'Bạn đã xong kế hoạch hôm nay.' : `Xong phần ${p.steps.indexOf(s) + 1} trong kế hoạch hôm nay.`);
+      if (ok(s)) toast(s.k === 'card' ? 'Xong phần thẻ đến hạn hôm nay.' : 'Xong phần từ cốt lõi hôm nay.');
     }
     const essayName = id => { const e = essays.get(id); return `${e.T === 'T1' ? 'Task 1' : 'Task 2'}: ${e.title}`; };
     const spName = (l, id) => cutTitle((l.find(t => t.id === id) || { title: '' }).title);
     function text(s) {
       if (s.k === 'card') return [`Ôn ${s.need} thẻ đến hạn`, (n => n > s.need && !s.n ? `Có ${n} thẻ đến hạn, hôm nay ôn trước ${s.need} thẻ chờ lâu nhất.` : 'Thẻ chờ lâu nhất ra trước.')(dueCards().length)];
-      if (s.k === 'word' || s.k === 'word2') return [`Học ${s.need} từ mới`, 'Lấy từ Sheet của bạn, từ mới thêm ra trước.'];
+      if (s.k === 'word' || s.k === 'word2') return [`Học ${s.need} từ cốt lõi`, 'Lật thẻ và tự chấm. Xong bộ thì test nhanh.'];
       if (s.k === 'drill') return ['Luyện nói 4/3/2', 'Đề: ' + spName(SP.part23, s.id)];
       if (s.k === 'rec') return [s.need > 1 ? `Ghi âm ${s.need} câu Part 1` : 'Ghi âm 1 câu Part 1', `Chủ đề ${spName(SP.part1, s.id)}. ` + (s.i === 1 ? 'Mỗi câu dùng ít nhất 2 từ gạch chân trong bài mẫu.' : s.i === 2 ? 'Nghe câu mẫu, để ý thì và số nhiều, rồi nói lại.' : 'Nói bằng ý của bạn.')];
       if (s.k === 'outline') return [s.i === 1 ? 'Tập nối đoạn với một dàn ý' : 'Tập đọc đề và lập dàn ý', essayName(s.id) + '. ' + (s.i === 1 ? 'Chú ý phần “Khung câu mở đoạn”.' : 'Tự trả lời từng câu hỏi rồi mới mở đáp án.')];
       return [s.k === 'fill' ? `Điền chữ ${s.need} câu` : `Viết ${s.need} câu có gợi ý`, essayName(s.id)];
     }
-    function planHtml() {
-      const p = plan(), n = p.steps.filter(ok).length, next = p.steps.findIndex(s => !ok(s));
-      const rows = p.steps.map((s, i) => {
-        const [t, d] = text(s), y = ok(s), part = !y && s.n && s.need > 1 ? `, đã làm ${s.n}/${s.need}` : '';
-        return `<li class="${y ? 'ok' : ''}"><button type="button" class="ptick" data-a="p-tick" data-v="${i}" aria-pressed="${y}" aria-label="Đánh dấu xong phần ${i + 1}: ${esc(t)}">${y ? '✓' : i + 1}</button>
-          <div><b>${esc(t)}</b><p class="small soft">${esc(d)}</p>${s.why ? `<p class="small">Chọn vì ${esc(s.why.c)} đang là ${s.why.tie ? 'một trong các' : ''} tiêu chí thấp nhất của bạn, ở phần ${SKILL[s.why.s]}.</p>` : ''}</div>
-          <span class="pmin">khoảng ${s.min} phút${part}</span><button type="button" class="btn ${i === next ? 'main' : 'quiet'}" data-a="p-go" data-v="${i}">${y ? 'Làm thêm' : s.n ? 'Làm tiếp' : 'Bắt đầu'}</button></li>`;
-      }).join('');
-      return `<section class="sheet dplan" aria-labelledby="dpT"><header><h2 id="dpT">Kế hoạch 15 phút hôm nay</h2><span class="soft small">${n === p.steps.length ? 'Đã xong cả 3 phần. Ngày mai có kế hoạch mới.' : `Xong ${n} / ${p.steps.length} phần`}</span></header><ol>${rows}</ol></section>`;
-    }
+    const warm = () => plan().steps.map((s, i) => { const [t, d] = text(s), y = ok(s); return { i, t, d: d + (!y && s.n ? ` Đã làm ${s.n}/${s.need}.` : ''), ok: y, n: s.n, min: s.min }; });
+    /* Bài gợi ý cho tiêu chí thấp nhất, ở trang Tiến độ */
+    const hint = () => { const s = focus(), [t, d] = text(s); return s.why ? `<div class="cue row end"><div><p class="quest">${esc(t)}</p><p class="small soft">${esc(d)}</p></div><button type="button" class="btn main" data-a="p-go" data-v="f">Luyện tiêu chí này</button></div>` : ''; };
 
     /* ---------- Tiêu chí thấp nhất ---------- */
     function weakHtml(all) {
@@ -87,8 +80,8 @@
           <div>${s.m.map((m, i) => `<div class="crit${!s.flat && s.low.includes(i) ? ' low' : ''}"><span>${esc(CR[k][i])}</span><b>${vnum(Math.round(m * 100) / 100)}</b><div class="bar"><i style="width:${m / 9 * 100}%"></i></div></div>`).join('')}</div>
           <p class="small soft">Trung bình ${s.a.length} bài chấm gần nhất.${s.a.length < 3 ? ' Còn ít bài nên kết quả chưa ổn định.' : ''}</p></div>`;
       };
-      return `<section class="stack"><h2>Tiêu chí thấp nhất</h2>${all.length ? one('W') + one('S') + '<p class="small soft">Điểm do AI ước lượng, không phải điểm thi. Speaking chưa tính phát âm.</p>'
-        : '<p class="soft">Chưa có bài nào được AI chấm. Khi bạn nhờ AI chấm một bài Writing hoặc Speaking, điểm từng tiêu chí sẽ hiện ở đây và kế hoạch sẽ ưu tiên tiêu chí thấp nhất.</p><div class="row"><a class="btn quiet" href="#task2">Chọn đề Writing</a><a class="btn quiet" href="#mock">Thi thử Speaking</a></div>'}</section>`;
+      return `<section class="stack"><h2>Tiêu chí thấp nhất</h2>${all.length ? one('W') + one('S') + hint() + '<p class="small soft">Điểm do AI ước lượng, không phải điểm thi. Speaking chưa tính phát âm.</p>'
+        : '<p class="soft">Chưa có bài nào được AI chấm. Khi bạn nhờ AI chấm một bài Writing hoặc Speaking, điểm từng tiêu chí sẽ hiện ở đây kèm một bài luyện cho tiêu chí thấp nhất.</p><div class="row"><a class="btn quiet" href="#task2">Chọn đề Writing</a><a class="btn quiet" href="#mock">Thi thử Speaking</a></div>'}</section>`;
     }
 
     /* ---------- Lỗi theo nhóm ---------- */
@@ -114,6 +107,6 @@
       'p-tick': b => { const p = copy(plan()), s = p.steps[+b.dataset.v]; if (ok(s)) { s.done = 0; if (s.n >= s.need) s.n = 0; } else s.done = 1; save(p); return true; },
       'p-srs': b => { const g = G[+b.dataset.v]; left(g).forEach(e => S.enroll(xid(e), { c: { front: 'Sửa câu này: ' + e.wrong, back: e.fix, note: e.why } })); b.outerHTML = srs(g, +b.dataset.v); toast('Đã thêm vào ôn tập.'); }
     };
-    return { cue, planHtml, lower, did, A, step: i => plan().steps[i], left: s => Math.max(1, ok(s) ? s.need : s.need - s.n) };
+    return { cue, warm, lower, did, A, step: i => i === 'f' ? focus() : plan().steps[i], left: s => Math.max(1, ok(s) ? s.need : s.need - s.n) };
   };
 })();
