@@ -1,11 +1,12 @@
 /**
- * IELTS Studio: writes the "Remembered?" ticks sent by the website, and keeps one shared copy
- * of the study progress so that every device shows the same.
- * It can open this spreadsheet only, and it changes that one column only. The progress is kept in
+ * IELTS Studio: writes the "Remembered?" ticks and the study plan ticks sent by the website, and keeps
+ * one shared copy of the study progress so that every device shows the same.
+ * It can open this spreadsheet only, and it changes only that column and the tick boxes of the plan. The progress is kept in
  * this script's own storage (Script properties), not in the sheet.
  * @OnlyCurrentDoc
  */
 const TAB = 'Vocabulary';
+const PLAN = 'Lộ trình 20-02';
 const MAX_TICKS = 500;
 const CHUNK = 8000;        // one property holds 9 KB at most
 const MAX_PACKED = 220000; // two copies must fit in the 500 KB a script may store
@@ -33,6 +34,7 @@ function handle_(body) {
   const key = PropertiesService.getScriptProperties().getProperty('KEY');
   if (!key || !body || body.key !== key) return { ok: false, error: 'key' };
   if (body.sync) return sync_(body);
+  if (Array.isArray(body.plan)) return plan_(body.plan);
   const ticks = body.ticks;
   if (!Array.isArray(ticks) || ticks.length > MAX_TICKS) return { ok: false, error: 'request' };
 
@@ -59,6 +61,40 @@ function handle_(body) {
     });
     SpreadsheetApp.flush();
     return { ok: true, done: done };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Sets the plan ticks [{ d: '2027-01-02', c: 'A', v: true }], then returns every day as [date, A, B, C, D, E, F]. null: no tick box there. */
+function plan_(ticks) {
+  if (ticks.length > MAX_TICKS) return { ok: false, error: 'request' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const book = SpreadsheetApp.getActiveSpreadsheet(), sheet = book.getSheetByName(PLAN);
+    if (!sheet) return { ok: false, error: 'columns' };
+    const all = sheet.getDataRange().getValues(), zone = book.getSpreadsheetTimeZone();
+    const h = all.findIndex(function (r) { return String(r[0]).trim() === 'Ngày'; });
+    if (h < 0) return { ok: false, error: 'columns' };
+    const at = {};
+    'ABCDEF'.split('').forEach(function (c) { at[c] = all[h].findIndex(function (t) { return String(t).indexOf(c + '. ') === 0; }); });
+    if (Object.keys(at).some(function (c) { return at[c] < 0; })) return { ok: false, error: 'columns' };
+    const rows = [], byDay = {};
+    for (let i = h + 1; i < all.length; i++) {
+      if (!(all[i][0] instanceof Date)) continue;
+      const d = Utilities.formatDate(all[i][0], zone, 'yyyy-MM-dd');
+      byDay[d] = i;
+      rows.push(d);
+    }
+    ticks.forEach(function (t) {
+      const i = byDay[t.d], c = at[t.c];
+      if (i === undefined || c === undefined || typeof all[i][c] !== 'boolean' || all[i][c] === !!t.v) return;
+      sheet.getRange(i + 1, c + 1).setValue(!!t.v);
+      all[i][c] = !!t.v;
+    });
+    SpreadsheetApp.flush();
+    return { ok: true, rows: rows.map(function (d) { return [d].concat('ABCDEF'.split('').map(function (c) { const v = all[byDay[d]][at[c]]; return typeof v === 'boolean' ? v : null; })); }) };
   } finally {
     lock.releaseLock();
   }

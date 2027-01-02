@@ -1,9 +1,9 @@
-/* Lộ trình tới ngày thi 20/02/2027, chép từ Sheet "IELTS 40-Day Plan", các tab Lộ trình 20-02, Bổ trợ và Luật 20-02 (bản ngày 31/12/2026).
-   Sheet đổi thì sửa DAYS ở đây. Dấu đã làm lưu trong st.draft['road:<ngày>'].a; .b là dấu trong Sheet ở lần đọc gần nhất.
-   claude.ai chỉ cho trang ĐỌC Sheet này, nên dấu ở Sheet tự sang app, dấu ở app không tự sang Sheet. */
+/* Lộ trình tới ngày thi 20/02/2027. Bản gốc là tab "Lộ trình 20-02" trong Google Sheet từ vựng (cùng file với trang Vocabulary).
+   Đổi việc trong Sheet thì sửa DAYS ở đây. Dấu đã làm lưu trong st.draft['road:<ngày>'].a; .b là dấu trong Sheet ở lần đọc gần nhất.
+   Khối có a khác b là dấu chưa ghi vào Sheet. Chỉ máy đã nối với script của chủ Sheet mới đọc và ghi dấu. */
 (function () {
   'use strict';
-  const SHEET = 'https://claude.ai/artifact/2G9w3kBSF22ZH1gPCHFMdP', START = '2026-12-30', EXAM = '2027-02-20';
+  const SHEET = 'https://docs.google.com/spreadsheets/d/1rrLrlA6cF7ywkVlq57KMfdeZlzwkgsOteFTSptsZBxU/edit?gid=3001#gid=3001', START = '2026-12-30', EXAM = '2027-02-20';
   /* Mỗi ngày: việc chính | bản | bổ trợ */
   const DAYS = `Kiểm tra đăng ký thi 20/02. Chẩn đoán: ghi âm 1 Part 2 và 5 câu Part 3, viết 1 Task 2 trong 40 phút|3 giờ|
 Reading Passage 3. Đóng 10 lỗi ghi sai ô|3 giờ|Chính tả
@@ -89,7 +89,7 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
   const TIRED = { A: 'Đóng 3 lỗi.', C: 'Nói 1 đề Part 2 hai lần, có ghi âm.' };
 
   window.Road = function ({ esc, cue }) {
-    const S = window.Store, st = S.st, noon = k => new Date(k + 'T12:00');
+    const S = window.Store, W = window.Vocab, st = S.st, noon = k => new Date(k + 'T12:00');
     const gap = (a, b) => Math.round((noon(b) - noon(a)) / S.DAY), add = (k, n) => S.dayKey(new Date(+noon(k) + n * S.DAY));
     const dm = k => k.slice(8) + '/' + k.slice(5, 7), WD = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
     const low = t => t.charAt(0).toLowerCase() + t.slice(1);
@@ -136,8 +136,9 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
     const KS = ['A', 'B', 'C', 'D', 'E', 'F'], open = {};
     let msg = '';
     const all = DAYS.map((_, i) => add(START, i));
-    const extra = () => all.reduce((n, k) => { const r = rec(k), a = r.a || {}, b = r.b || {}; return n + KS.filter(x => a[x] && !b[x]).length; }, 0);
-    const note = () => { const n = extra(); return esc(msg || (window.claude ? 'Chưa đọc dấu tick từ Sheet.' : 'Mở web trên claude.ai để lấy dấu tick từ Sheet.')) + (n ? ` Có ${n} dấu mới chỉ nằm trong app.` : ''); };
+    const canF = k => !!at(k)[2]; // ngày không có bổ trợ thì Sheet không có ô F
+    const waiting = () => all.flatMap(k => { const r = rec(k), a = r.a || {}, b = r.b || {}; return KS.filter(x => !!a[x] !== !!b[x] && (x !== 'F' || canF(k))).map(x => ({ d: k, c: x, v: !!a[x] })); });
+    const note = () => { if (!W.planOn) return 'Nối với Google Sheet thì dấu tick ở hai bên tự khớp nhau.'; const n = waiting().length; return esc(msg || 'Chưa đọc dấu tick từ Sheet.') + (n ? ` Còn ${n} dấu chưa ghi vào Sheet.` : ''); };
     function table() {
       const now = S.dayKey(); if (!at(now)) return '';
       const past = all.filter(k => k <= now).map(info).filter(Boolean), full = past.filter(x => !x.left).length;
@@ -152,42 +153,38 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
       }).join('');
       return `<section class="sheet dplan road rtab" aria-labelledby="rtT"><header><h2 id="rtT">Bảng tiến độ</h2><span class="soft small">Đã xong ${full} / ${past.length} ngày tới hôm nay, trung bình ${pc(past)}%</span></header>
         <div class="rhead"><div class="bar"><i style="width:${pc(past)}%"></i></div><p class="small rkey">${KS.map(id => `<b>${id}</b> ${BL[id][0]}`).join(' · ')}</p>
-        <div class="row end"><p class="small soft" id="rmsg">${note()}</p><div class="row"><button type="button" class="btn quiet" data-a="l-sync">Lấy từ Sheet</button><a class="btn quiet" href="${SHEET}" target="_blank" rel="noopener">Mở Sheet</a></div></div></div>${weeks}</section>`;
+        <div class="row end"><p class="small soft" id="rmsg">${note()}</p><div class="row">${W.planOn ? '<button type="button" class="btn quiet" data-a="l-sync">Khớp với Sheet</button>' : '<button type="button" class="btn quiet" data-a="v-link">Nối Sheet</button>'}<a class="btn quiet" href="${SHEET}" target="_blank" rel="noopener">Mở Sheet</a></div></div></div>${weeks}</section>`;
     }
 
-    /* ---------- Đọc dấu tick từ Sheet ---------- */
-    const NODE = { ref: { object: 'node', id: 'b88f37ee-4a77' }, container: { kind: 'project', id: '0a36ccb6-686c-4fa7-a5b1-47ad770b771e' }, engine: 'workbook' };
-    let busy = false, last = 0;
+    /* ---------- Khớp dấu tick với Sheet ---------- */
+    let busy = false, again = false, last = 0;
     /* Khối nào app chưa đổi từ lần đọc trước thì theo Sheet; khối app đã đổi thì giữ dấu của app */
     function merge(rows) {
-      const nums = Object.keys(rows).map(Number).sort((a, b) => a - b), h = nums.find(n => rows[n] && /^Ngày$/.test(rows[n][0]));
-      if (h === undefined) throw new Error('columns');
-      const col = {}; KS.forEach(id => { col[id] = rows[h].findIndex(t => typeof t === 'string' && t.startsWith(id + '. ')); if (col[id] < 0) throw new Error('columns'); });
       let ch = 0, seen = 0;
-      nums.filter(n => n > h).forEach(n => {
-        const r = rows[n], k = r[0] && r[0].date; if (!at(k)) return; seen++;
+      rows.forEach(r => {
+        const k = r[0]; if (!at(k)) return; seen++;
         const o = rec(k), a = Object.assign({}, o.a), b = Object.assign({}, o.b);
-        KS.forEach(id => { const s = r[col[id]] === true ? 1 : 0; if (!!a[id] === !!b[id]) a[id] = s; b[id] = s; });
-        if (KS.some(id => !!a[id] !== !!(o.a || {})[id] || !!b[id] !== !!(o.b || {})[id])) { ch++; S.put('draft', 'road:' + k, Object.assign({}, o, { a, b })); }
+        KS.forEach((id, i) => { if (r[i + 1] === null) return; const s = r[i + 1] ? 1 : 0; if (!!a[id] === !!b[id]) a[id] = s; b[id] = s; });
+        const diff = (x, y) => KS.some(id => !!x[id] !== !!(y || {})[id]);
+        if (diff(a, o.a)) ch++;
+        if (diff(a, o.a) || diff(b, o.b)) S.put('draft', 'road:' + k, Object.assign({}, o, { a, b }));
       });
-      if (!seen) throw new Error('empty');
+      if (!seen) throw Object.assign(new Error('columns'), { code: 'columns' });
       return ch;
     }
     async function sync(force, done) {
-      if (busy || (!force && Date.now() - last < 300000) || !at(S.dayKey())) return;
+      if (!W.planOn || !at(S.dayKey())) return;
+      if (busy) { if (force) again = true; return; }
+      const list = waiting();
+      if (!force && Date.now() - last < (list.length ? 60000 : 300000)) return;
       busy = true; last = Date.now(); let ch = 0;
       try {
-        const mcp = window.claude && window.claude.use && await window.claude.use('mcp');
-        if (!mcp) { if (force) msg = 'Chỉ lấy được từ Sheet khi mở web trên claude.ai.'; return; }
-        const r = await mcp.callTool('Claude Docs', 'read', Object.assign({ payload: { kind: 'readCells', sheet: 'Lộ trình 20-02', range: 'A1:Q80' } }, NODE));
-        const parts = [r.payload].concat((r.content || []).map(c => { try { return JSON.parse(c.text); } catch (e) { return null; } }));
-        const v = parts.map(p => p && (p.value || p)).find(p => p && p.rows);
-        if (!v) throw new Error('shape');
-        ch = merge(v.rows); const t = new Date(); msg = `Đã lấy từ Sheet lúc ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}.`;
+        const r = await W.plan(list); ch = merge(r.rows);
+        const t = new Date(); msg = r.old ? 'Đã lấy dấu từ Sheet. Muốn ghi dấu từ app qua Sheet thì script trong Sheet cần cập nhật.' : `Đã khớp với Sheet lúc ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}.`;
       } catch (e) {
         const c = String((e && e.code) || '');
-        msg = /not_connected|not_found|reauth|selection/.test(c) ? 'Chưa kết nối Claude Docs. Mở Cài đặt của claude.ai, phần Connectors.' : /approval|consent|manifest|policy|granted|disabled|self_only/.test(c) ? 'Trang chưa được phép đọc Sheet. Bấm “Lấy từ Sheet” để thử lại.' : /^(columns|empty)$/.test(e && e.message) ? 'Tab Lộ trình 20-02 đã đổi cấu trúc nên chưa đọc được.' : 'Chưa đọc được Sheet. Bạn thử lại sau.';
-      } finally { busy = false; done(ch); }
+        msg = c === 'denied' ? 'Khóa không còn đúng. Hãy nối lại Sheet.' : c === 'columns' ? 'Tab Lộ trình 20-02 đã đổi cấu trúc nên chưa khớp được.' : 'Chưa kết nối được với Sheet. App sẽ tự thử lại.';
+      } finally { busy = false; done(ch); if (again) { again = false; sync(true, done); } }
     }
     const put = (r) => { const k = view || S.dayKey(); S.put('draft', 'road:' + k, Object.assign({}, rec(k), r)); };
     const A = {
@@ -197,6 +194,6 @@ NGÀY THI|Thi|`.split('\n').map(x => x.split('|'));
       'l-ver': b => put({ v: b.dataset.v }),
       'l-day': b => { view = b.dataset.v === S.dayKey() ? null : b.dataset.v; }
     };
-    return { html, table, note, sync, left, A, reset: () => { view = null; } };
+    return { html, table, note, sync, left, get waiting() { return W.planOn ? waiting().length : 0; }, A, reset: () => { view = null; } };
   };
 })();

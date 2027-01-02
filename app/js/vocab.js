@@ -1,5 +1,5 @@
 /* Từ vựng lấy từ Google Sheet "IELTS Vocabulary Tracker", trang "Vocabulary".
-   Trang chỉ ghi vào một chỗ: ô tick ở cột Remembered? của từ người dùng vừa bấm. Mọi ô khác chỉ đọc.
+   Trang chỉ ghi vào hai chỗ: ô tick ở cột Remembered? của từ vừa bấm, và ô tick của khối vừa bấm ở tab Lộ trình 20-02. Mọi ô khác chỉ đọc.
    Có ba nguồn, bản mới nhất thắng: bản kèm trong data/vocab.js, bản lưu trên máy, bản lấy trực tiếp.
    - Trên claude.ai: đọc qua kết nối Google Sheets của người đang mở trang.
    - Mở ở nơi khác: đọc bằng link, chỉ được khi Sheet cho người có link xem.
@@ -150,6 +150,37 @@
     clearTimeout(timer); timer = setTimeout(push, 1200);
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden && timer) push(); });
+
+  /* ---------- Dấu tick của lộ trình ----------
+     Ghi list [{ d: '2027-01-02', c: 'A'…'F', v }], rồi trả về { rows: [[ngày, A…F]], old }. Ô không có tick là null.
+     old: script của chủ Sheet là bản cũ, chỉ đọc được bằng link chứ chưa ghi. */
+  const PTAB = 'Lộ trình 20-02', PGID = 3001, LET = 'ABCDEF';
+  Object.defineProperty(X, 'planOn', { get: () => inClaude() || !!bridge });
+  function planRows(v) {
+    const h = v.findIndex(r => String(r[0]).trim() === 'Ngày'), at = h < 0 ? [] : LET.split('').map(c => v[h].findIndex(t => String(t).startsWith(c + '. ')));
+    if (h < 0 || at.some(i => i < 0)) throw Object.assign(new Error('columns'), { code: 'columns' });
+    return v.slice(h + 1).map((r, i) => {
+      const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(r[0] || '').trim()); if (!m) return null;
+      const o = [`${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`].concat(at.map(c => /^true$/i.test(r[c]) ? true : /^false$/i.test(r[c]) ? false : null));
+      o.n = h + 1 + i; o.at = at; return o;
+    }).filter(Boolean);
+  }
+  X.plan = async list => {
+    if (inClaude()) {
+      const { get, set } = await sheet(), rows = planRows(await get(`'${PTAB}'!A1:Q80`));
+      for (const t of list) {
+        const r = rows.find(x => x[0] === t.d), i = LET.indexOf(t.c); if (!r || r[i + 1] === null || r[i + 1] === t.v) continue;
+        await set(`'${PTAB}'!${String.fromCharCode(65 + r.at[i])}${r.n + 1}`, [[t.v]]); r[i + 1] = t.v;
+      }
+      return { rows };
+    }
+    const o = await send(bridge, { plan: list });
+    if (o && o.ok) return { rows: o.rows };
+    if (!o || o.error !== 'request') throw Object.assign(new Error('plan'), { code: o && o.error === 'key' ? 'denied' : (o && o.error) || 'error' });
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${ID}/gviz/tq?tqx=out:csv&headers=1&gid=${PGID}&range=A6:Q80`, { credentials: 'omit', cache: 'no-store' });
+    if (!r.ok || !/csv/.test(r.headers.get('content-type') || '')) throw new Error('link');
+    return { rows: planRows(csv(await r.text())), old: true };
+  };
 
   async function viaClaude() {
     const { get } = await sheet();
