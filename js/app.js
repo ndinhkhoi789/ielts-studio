@@ -963,7 +963,7 @@
     'acc-out': b => { b.disabled = true; AC.logout().then(() => toast('Đã đăng xuất.')); },
     'v-pair': () => { navigator.clipboard.writeText(W.pairLink()).then(() => toast('Đã chép link. Mở link này trên máy kia.'), () => toast('Trình duyệt không cho chép link.')); },
     'v-now': () => { SY.run(); W.stale(); if (route.tab === 'vocab') W.refresh(); },
-    'v-unlink': () => { W.disconnect(); SY.reset(); dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã ngắt kết nối trên máy này.'); },
+    'v-unlink': () => { W.disconnect(); SY.reset(); dlg.close(); if (route.tab === 'vocab') vocab(); else if (route.tab === 'home') home(); toast('Đã ngắt kết nối trên máy này.'); },
     'v-sync': () => W.refresh(true),
     export: () => saveFile('ielts-studio-' + S.dayKey() + '.json', new Blob([S.exportData()], { type: 'application/json' }))
   };
@@ -971,12 +971,14 @@
   const DY = window.Daily({ esc, essays, sets: SETS, flat, lvl, need: NEED, dueCards, isDone, cutTitle, hash, vnum, toast });
   const RD = window.Road({ esc, cue: DY.cue });
   const synced = ch => { if (route.tab !== 'home' || !$('#rmsg')) return; if (ch) { const y = scrollY; home(); scrollTo(0, y); } else $('#rmsg').innerHTML = RD.note(); drawNav(); };
+  let roadT = 0; // vừa tick thì chờ một chút rồi ghi vào Sheet một lần
+  const roadPush = () => { clearTimeout(roadT); roadT = setTimeout(() => { roadT = 0; RD.sync(true, synced); }, 1200); };
   const road = (b, q) => { const y = scrollY; RD.A[b.dataset.a](b); home(); drawNav(); scrollTo(0, y); const f = $(q); if (f) f.focus({ preventScroll: true }); };
   Object.assign(A, OR.A, DY.A, {
-    'l-tick': b => road(b, `[data-a=l-tick][data-v="${b.dataset.v}"]`),
-    'l-cell': b => road(b, `[data-a=l-cell][data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`),
+    'l-tick': b => { road(b, `[data-a=l-tick][data-v="${b.dataset.v}"]`); roadPush(); },
+    'l-cell': b => { road(b, `[data-a=l-cell][data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`); roadPush(); },
     'l-week': b => road(b, `[data-a=l-week][data-v="${b.dataset.v}"]`),
-    'l-sync': () => { $('#rmsg').textContent = 'Đang đọc Sheet…'; RD.sync(true, synced); },
+    'l-sync': () => { $('#rmsg').textContent = 'Đang khớp với Sheet…'; RD.sync(true, synced); },
     'l-ver': b => road(b, `[data-a=l-ver][data-v="${b.dataset.v}"]`),
     'l-day': b => road(b, `[data-a=l-day][aria-label="${b.getAttribute('aria-label') || 'Ngày sau'}"]`),
     'p-tick': b => { const v = b.dataset.v, y = scrollY; DY.A['p-tick'](b); home(); scrollTo(0, y); $(`[data-a=p-tick][data-v="${v}"]`).focus({ preventScroll: true }); },
@@ -1007,7 +1009,7 @@
     if (e.target.id === 'linkSheet') {
       const b = $('button.main', e.target), m = $('#lmsg'); b.disabled = true; m.textContent = 'Đang kiểm tra…';
       W.connect($('#lurl').value, $('#lkey').value).then(c => {
-        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); toast('Đã nối. Các máy sẽ tự đồng bộ.'); SY.reset(); SY.run(); AC.saveSheet().catch(() => {}); return; }
+        if (!c) { if (dlg.open) dlg.close(); if (route.tab === 'vocab') vocab(); else if (route.tab === 'home') home(); RD.sync(true, synced); toast('Đã nối. Các máy sẽ tự đồng bộ.'); SY.reset(); SY.run(); AC.saveSheet().catch(() => {}); return; }
         b.disabled = false; m.textContent = { url: 'Link chưa đúng. Link phải bắt đầu bằng https://script.google.com/macros/s/ và kết thúc bằng /exec.', denied: 'Khóa chưa đúng. Hãy chép lại khóa trong Execution log.', columns: 'Script không thấy trang Vocabulary hoặc các cột English, Tiếng Việt, Remembered?.', store: 'Trình duyệt đang chặn lưu dữ liệu.' }[c] || 'Chưa nối được. Kiểm tra mạng, và phần Who has access của script phải là Anyone.';
       });
       return;
@@ -1087,7 +1089,7 @@
   let tickT = 0; // tick của máy kia nằm trong Sheet: lấy lại nhiều nhất mỗi phút một lần
   const tickPull = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; W.stale(); if (route.tab === 'vocab') W.refresh(); }, Math.max(0, 60000 - (Date.now() - W.checked))); };
   const fresh = () => {
-    tickPull(); drawNav(); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
+    tickPull(); drawNav(); RD.sync(false, synced); if (dlg.open || $('input:focus,textarea:focus')) return; const y = scrollY;
     if (route.tab === 'home') { home(); scrollTo(0, y); } else if (route.tab === 'vocab' && !L && !T) { vocab(); scrollTo(0, y); }
   };
   SY.onChange(fresh); AC.onChange(fresh);
@@ -1095,7 +1097,7 @@
   S.cloud.start(() => { if (ready && !$('textarea') && !V.live && !OR.on) go(); else drawNav(); }).then(() => RD.sync(false, synced));
   // Sheet: lấy lại khi quay về trang Từ vựng, nhiều nhất 10 phút một lần
   let shownDay = S.dayKey(); // để tab mở qua đêm thì sang kế hoạch ngày mới
-  const pull = () => { if (shownDay !== S.dayKey()) { shownDay = S.dayKey(); RD.reset(); if (route.tab === 'home') home(); } if (route.tab === 'vocab' && !document.hidden) W.refresh(); if (route.tab === 'home' && !document.hidden && window.claude) RD.sync(false, synced); };
+  const pull = () => { if (shownDay !== S.dayKey()) { shownDay = S.dayKey(); RD.reset(); if (route.tab === 'home') home(); } if (route.tab === 'vocab' && !document.hidden) W.refresh(); if (route.tab === 'home' && !document.hidden) RD.sync(false, synced); if (document.hidden && roadT) { clearTimeout(roadT); roadT = 0; RD.sync(true, synced); } };
   document.addEventListener('visibilitychange', pull);
   setInterval(() => { drawNav(); pull(); }, 60000);
   if ('serviceWorker' in navigator && self === top && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
