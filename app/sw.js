@@ -1,7 +1,7 @@
 /* Học không cần mạng: lấy bản mới khi có mạng, dùng bản đã lưu khi mất mạng. */
 const CACHE = 'ielts-studio';
 const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/store.js', 'js/voice.js', 'js/ai.js', 'js/vocab.js', 'js/words.js', 'js/sync.js', 'js/account.js', 'js/oral.js', 'js/daily.js', 'js/road.js', 'js/app.js', 'data/vocab.js', 'data/firebase.js', 'data/ref.js', 'data/rubric.js', 'data/task1.js', 'data/outline.js', 'data/task2.js', 'data/task2more.js', 'data/speaking.js', 'data/speakingmore.js'];
+  'js/store.js', 'js/voice.js', 'js/ai.js', 'js/sheet.js', 'js/vocab.js', 'js/words.js', 'js/sync.js', 'js/account.js', 'js/oral.js', 'js/daily.js', 'js/road.js', 'js/errs.js', 'js/para.js', 'js/app.js', 'data/vocab.js', 'data/core.js', 'data/para.js', 'data/firebase.js', 'data/ref.js', 'data/rubric.js', 'data/task1.js', 'data/outline.js', 'data/task2.js', 'data/task2more.js', 'data/speaking.js', 'data/speakingmore.js'];
 const IMGS = Array.from({ length: 83 }, (_, i) => `img/T1-${String(i + 1).padStart(2, '0')}.jpg`);
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); });

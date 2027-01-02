@@ -33,10 +33,22 @@
 
   const puts = []; // ai cần biết khi có bản ghi mới
   function put(bucket, id, rec) {
-    st[bucket][id] = Object.assign({}, rec, { t: Date.now() });
+    // mốc luôn lớn hơn bản đang có, để đồng hồ hai máy lệch nhau thì lần sửa sau vẫn thắng
+    st[bucket][id] = Object.assign({}, rec, { t: Math.max(Date.now(), ((st[bucket][id] || {}).t || 0) + 1) });
     save(); cloud.dirty(bucket, id); puts.forEach(f => f(bucket, id));
   }
-  function setOpt(k, v) { st.set[k] = v; save(); }
+  /* Cài đặt đi theo tài khoản: mỗi mục một bản ghi draft['set:<tên>'] = { v }. Giọng đọc, tốc độ... thì riêng từng máy. */
+  const SYNCED = ['path', 'examDate', 'step', 'last', 'cur', 'vw'], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function setOpt(k, v) {
+    st.set[k] = v; save();
+    if (SYNCED.includes(k)) { const r = st.draft['set:' + k]; if (!r || !same(r.v, v)) put('draft', 'set:' + k, { v }); }
+  }
+  function fromRec() { SYNCED.forEach(k => { const r = st.draft['set:' + k]; if (r && 'v' in r) st.set[k] = r.v; }); }
+  /* Máy đã dùng bản cũ: đưa cài đặt sẵn có vào bản ghi với mốc thời gian rất cũ, để không đè lên máy kia */
+  function seed() {
+    SYNCED.forEach(k => { const id = 'set:' + k; if (st.draft[id] || st.set[k] == null || same(st.set[k], DEFAULT_SET[k])) return; st.draft[id] = { v: st.set[k], t: 1 }; puts.forEach(f => f('draft', id)); });
+    save();
+  }
 
   /* ---------- Ngày giờ địa phương ---------- */
   function dayKey(d) {
@@ -96,7 +108,7 @@
   }
   /* Cho phần đồng bộ: bản đầy đủ, gộp bản nhận về, và máy này có gì mới hơn bản đó không */
   const snapshot = () => { const o = {}; BUCKETS.forEach(b => { o[b] = st[b]; }); return JSON.stringify(o); };
-  function absorb(all) { let ch = false; BUCKETS.forEach(b => { if (mergeBucket(b, all[b])) ch = true; }); if (ch) flush(); return ch; }
+  function absorb(all) { let ch = false; BUCKETS.forEach(b => { if (mergeBucket(b, all[b])) ch = true; }); if (ch) { fromRec(); flush(); } return ch; }
   const ahead = all => BUCKETS.some(b => Object.keys(st[b]).some(k => { const x = (all[b] || {})[k], a = st[b][k]; return !x || (b === 'log' ? (a.n || 0) > (x.n || 0) : (a.t || 0) > (x.t || 0)); }));
   const each = f => BUCKETS.forEach(b => Object.keys(st[b]).forEach(id => f(b, id)));
   function exportData() {
@@ -126,7 +138,7 @@
     }
     if (o.app !== 'IELTS_Studio') throw new Error('bad');
     BUCKETS.forEach(b => mergeBucket(b, d[b]));
-    flush(); cloud.dirtyAll(); puts.forEach(f => f());
+    fromRec(); flush(); cloud.dirtyAll(); puts.forEach(f => f());
     return 'new';
   }
 
@@ -221,9 +233,9 @@
   }
   const words = s => { const t = String(s || '').trim(); return t ? t.split(/\s+/).length : 0; };
 
-  load();
+  load(); fromRec();
   window.Store = {
-    st, put, setOpt, flush, tick, streak, dayKey, midnight, plan, rate, enroll, unenroll, inSrs, cards, due,
+    st, put, setOpt, seed, flush, tick, streak, dayKey, midnight, plan, rate, enroll, unenroll, inSrs, cards, due,
     exportData, importData, snapshot, absorb, ahead, each, onPut: f => puts.push(f), cloud, diff, prefixLen, toks, words, DAY,
     get persistent() { return persistent; }
   };
